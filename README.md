@@ -9,6 +9,7 @@ in without stopping, and every request is one step you can undo.
 
 **Status: an experiment.** It was built in a day to find out whether this way of working is any good. It runs on one
 machine for one person. Expect rough edges.
+<img src="docs/images/main-page.png" alt="Main page" style="width:50%; height:auto;">
 
 ## What it does
 
@@ -46,7 +47,7 @@ npm install
 python3 server.py
 ```
 
-Open http://127.0.0.1:8765/player.html, pick a piece, press Play.
+Open <http://127.0.0.1:8765/player.html>, pick a piece, press Play.
 
 Set `BANDLEADER_PORT` to use another port.
 
@@ -54,30 +55,30 @@ Set `BANDLEADER_PORT` to use another port.
 
 The dropdown next to Send lists the available drivers.
 
-| Driver | How it works | Notes |
-|---|---|---|
-| Claude (cloud) | Runs `claude -p` in the project folder, allowed to read files in this folder, edit the one piece being worked on and run `steer.py` | Fastest and most reliable in testing. Uses your Claude account for every request |
-| local: *model* | "Plain mode": sends the rules, the file and the request to LM Studio; the model replies with search-and-replace blocks, which the server applies, checks and pushes, retrying up to three times | No tool use needed, 16k context |
+| Driver         | How it works                                                                                                                                                                                    | Notes                                                                            |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Claude (cloud) | Runs `claude -p` in the project folder, allowed to read files, edit the one piece being worked on and run `steer.py`                                                                            | Fastest and most reliable in testing. Uses your Claude account for every request |
+| local: _model_ | "Plain mode": sends the rules, the file and the request to LM Studio; the model replies with search-and-replace blocks, which the server applies, checks and pushes, retrying up to three times | No tool use needed, 16k context                                                  |
 
 One run each of the same request, on an RTX 4070 Ti (12 GB). This is a first look, not a benchmark:
 
-| Model | Driver | Time | Result |
-|---|---|---|---|
-| Claude | cloud | 12 s | Correct, in the right section only |
-| Qwen 3.5 9B | plain | 28 s | Correct, in the right section only |
-| Gemma 4 12B | plain | 290 s | Correct on the second attempt |
-| Ouro 2.6B | plain | 289 s | No usable edit |
+| Model       | Driver | Time  | Result                             |
+| ----------- | ------ | ----- | ---------------------------------- |
+| Claude      | cloud  | 12 s  | Correct, in the right section only |
+| Qwen 3.5 9B | plain  | 28 s  | Correct, in the right section only |
+| Gemma 4 12B | plain  | 290 s | Correct on the second attempt      |
+| Ouro 2.6B   | plain  | 289 s | No usable edit                     |
 
 Composing a whole new piece is much weaker on the small local models than steering is.
 
 Environment variables:
 
-| Variable | Meaning |
-|---|---|
-| `STEER_MODEL` | Model name passed to `claude` (default: your Claude Code default) |
-| `STEER_BASE_URL` | Point the `claude` worker at another server that speaks the Anthropic API |
-| `STEER_LOCAL_URL` | The LM Studio server (default `http://localhost:1234`) |
-| `STEER_TOKEN` | Token sent to `STEER_BASE_URL`, if that server wants one |
+| Variable          | Meaning                                                                   |
+| ----------------- | ------------------------------------------------------------------------- |
+| `STEER_MODEL`     | Model name passed to `claude` (default: your Claude Code default)         |
+| `STEER_BASE_URL`  | Point the `claude` worker at another server that speaks the Anthropic API |
+| `STEER_LOCAL_URL` | The LM Studio server (default `http://localhost:1234`)                    |
+| `STEER_TOKEN`     | Token sent to `STEER_BASE_URL`, if that server wants one                  |
 
 Choosing a local model unloads whatever LM Studio has loaded (`lms unload --all`) and loads the chosen model with
 a 16k context on the GPU.
