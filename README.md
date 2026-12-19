@@ -134,6 +134,10 @@ The Claude worker may run the search itself when no available sound fits a reque
 When a model asks to install a pack, the page shows the pack's name with Approve and Decline, and nothing is
 installed until you approve. Packs you add yourself, or name in your own request, install straight away.
 
+This approval covers what a model does through its commands. It is not a hard barrier against hostile piece code:
+a piece is JavaScript that runs in the player page, and code in the page can do whatever the page can, including
+answering an approval. Closing that would mean running pieces in an isolated frame, which is not done yet.
+
 If a repository has no `strudel.json` index, or its index points at files that are not there, an index is built
 from the repository's audio files: one sound per folder, with top-level files under the repository's name.
 
