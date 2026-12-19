@@ -24,6 +24,7 @@ machine for one person. Expect rough edges.
   version to hear it.
 - **Loop a section, mute or solo a part, jump anywhere.** Space bar plays and pauses.
 - **New tune.** Give a genre, tempo, key, length and a mood; the model writes a whole piece in named sections.
+  The form can load a saved style prompt from `prompts/` (28 are included) and save the current one back there.
 - **Export.** Renders the playing version offline and saves flac, mp3, ogg or wav.
 - **Sample packs.** Point it at a repository of samples and it installs them: type `github:user/repo` into the
   Sample packs box, or just name the pack in a request ("add some breaks from github:user/repo").
@@ -104,6 +105,8 @@ player.html  ── every second: where the listener is, what is marked ──�
 - `sounds.txt` lists what the player can play (regenerate with `python3 tools/make_sounds.py`).
 - `packs/` holds two genre profiles with snippets that were each checked against a rule over their events
   (`node check.mjs`). The composer reads one as an example of form.
+- `prompts/` holds style prompts for new tunes: one `.txt` per style and `index.tsv` (file, bpm, key, characters).
+  The folder is tracked, so prompts you save are yours to commit.
 - `pieces/` holds four example pieces from the first test (deep house and industrial rock; "A" was written from a
   brief alone, "B" with the genre pack).
 

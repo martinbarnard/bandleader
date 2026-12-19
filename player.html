@@ -53,6 +53,7 @@
   #requests .working, #exported .working { color: #ffcf5c; }
   #newform { display: none; gap: .5rem; flex-wrap: wrap; margin: .6rem 0; padding: .6rem; background: #1d2026; border-radius: 4px; }
   #newform.open { display: flex; }
+  #newform select { font: inherit; padding: .3rem; }
   #newform input { font: inherit; padding: .35rem .5rem; background: #0f1114; color: inherit; border: 1px solid #454b57; border-radius: 4px; }
   #about { margin: .4rem 0 .2rem; min-height: 1.4em; }
   #packs { margin: .5rem 0; font-size: 13px; }
@@ -73,12 +74,15 @@
   <span class="dim" id="status">loading…</span>
 </div>
 <form id="newform">
+  <select id="n_load" title="fill the form from a saved prompt in the prompts folder"><option value="">load a prompt…</option></select>
   <input id="n_genre" placeholder="genre, e.g. dub techno" size="22" required>
   <input id="n_bpm" type="number" min="40" max="220" placeholder="bpm" style="width:5rem" required>
   <input id="n_key" placeholder="key, e.g. F minor" size="12">
   <input id="n_minutes" type="number" min="0.5" max="8" step="0.5" value="3" style="width:4.5rem" title="length in minutes">
   <input id="n_theme" placeholder="theme or mood, in words" style="flex:1; min-width:16rem">
   <button>Compose</button>
+  <button type="button" id="n_save" title="save these fields as a prompt in the prompts folder">Save prompt</button>
+  <span id="n_msg" class="dim"></span>
 </form>
 <div id="now">–</div>
 <div class="lane"><input id="bar" type="range" min="1" max="96" value="1" step="1"></div>
@@ -545,7 +549,33 @@ window.addEventListener('message', (e) => {
   }
 });
 
-$('new').onclick = () => $('newform').classList.toggle('open');
+// saved style prompts (the prompts folder): load one into the form, or save the form as one
+let prompts = [];
+function drawPrompts(list) {
+  prompts = list || [];
+  $('n_load').innerHTML = '<option value="">load a prompt…</option>' + prompts.map((p) => `<option value="${esc(p.name)}">${esc(p.name)}</option>`).join('');
+}
+$('n_load').onchange = () => {
+  const p = prompts.find((x) => x.name === $('n_load').value);
+  if (!p) return;
+  $('n_genre').value = p.name.replace(/-/g, ' ');
+  $('n_bpm').value = p.bpm || '';
+  $('n_key').value = p.key || '';
+  $('n_theme').value = p.text;
+  $('n_msg').textContent = '';
+};
+$('n_save').onclick = async () => {
+  const name = $('n_genre').value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  if (!name || !$('n_theme').value.trim()) { $('n_msg').textContent = 'a genre and a theme are needed to save'; return; }
+  if (prompts.some((p) => p.name === name) && !confirm(`Replace the saved prompt "${name}"?`)) return;
+  const r = await api('/api/prompts', { name, bpm: $('n_bpm').value, key: $('n_key').value, text: $('n_theme').value });
+  $('n_msg').textContent = r.error ? r.error : `saved as prompts/${r.saved}.txt`;
+  if (r.prompts) { drawPrompts(r.prompts); $('n_load').value = r.saved; }
+};
+$('new').onclick = async () => {
+  $('newform').classList.toggle('open');
+  if ($('newform').classList.contains('open')) drawPrompts((await api('/api/prompts')).prompts);
+};
 $('newform').onsubmit = async (e) => {
   e.preventDefault();
   const st = await api('/api/new', { genre: $('n_genre').value, bpm: $('n_bpm').value, key: $('n_key').value,

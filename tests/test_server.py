@@ -65,6 +65,32 @@ class Packs(unittest.TestCase):
         self.assertNotIn('_base', got)
 
 
+class Prompts(unittest.TestCase):
+    def test_save_and_load_round_trip(self):
+        import tempfile
+        old = S.PROMPTS
+        with tempfile.TemporaryDirectory() as tmp:
+            S.PROMPTS = Path(tmp)
+            try:
+                name, existed = S.save_prompt({'name': 'Dub  Techno!', 'bpm': '118', 'key': 'F minor', 'text': 'Deep  chords\nin fog.'})
+                self.assertEqual((name, existed), ('dub-techno', False))
+                self.assertEqual(S.save_prompt({'name': 'dub techno', 'text': 'Again at 120 bpm.'}), ('dub-techno', True))
+                S.save_prompt({'name': '../../etc/passwd', 'bpm': 90, 'text': 'x'})
+                got = {p['name']: p for p in S.load_prompts()}
+                self.assertEqual(sorted(got), ['dub-techno', 'etc-passwd'])
+                self.assertEqual(got['dub-techno']['bpm'], '120')          # read from the text when the form gave none
+                self.assertEqual(sorted(p.name for p in Path(tmp).iterdir()), ['dub-techno.txt', 'etc-passwd.txt', 'index.tsv'])
+                with self.assertRaises(ValueError):
+                    S.save_prompt({'name': 'x', 'text': ''})
+            finally:
+                S.PROMPTS = old
+
+    def test_shipped_prompts_load(self):
+        got = S.load_prompts()
+        self.assertGreaterEqual(len(got), 28)
+        self.assertTrue(all(p['text'] for p in got))
+
+
 class Evaluation(unittest.TestCase):
     """These run the code through Node and Strudel, so they need `npm install` to have been run."""
 

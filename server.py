@@ -367,6 +367,46 @@ def packs_for(req):
     return text
 
 
+PROMPTS = ROOT / 'prompts'             # style prompts for new tunes: one .txt per style, plus index.tsv (file, bpm, key, characters)
+
+
+def load_prompts():
+    index = {}
+    try:
+        for line in (PROMPTS / 'index.tsv').read_text().splitlines()[1:]:
+            f = line.split('\t')
+            if len(f) >= 3:
+                index[f[0]] = (f[1], f[2])
+    except FileNotFoundError:
+        pass
+    out = []
+    for p in sorted(PROMPTS.glob('*.txt')):
+        text = p.read_text().strip()
+        bpm, key = index.get(p.name, ('', ''))
+        bpm = bpm or (re.findall(r'(\d{2,3})\s*bpm', text, re.I) or [''])[0]
+        out.append({'name': p.stem, 'bpm': bpm, 'key': key, 'text': text})
+    return out
+
+
+def save_prompt(data):
+    """Write one style prompt and rewrite the index from what is in the folder."""
+    name = re.sub(r'[^a-z0-9]+', '-', str(data.get('name') or '').lower()).strip('-')[:40]
+    text = re.sub(r'\s+', ' ', str(data.get('text') or '')).strip()[:1200]
+    if not name or not text:
+        raise ValueError('a prompt needs a name (the genre) and some text (the theme)')
+    bpm = str(int(float(data['bpm']))) if data.get('bpm') else ''
+    key = re.sub(r'[^\w #-]', '', str(data.get('key') or ''))[:30]
+    with LOCK:
+        PROMPTS.mkdir(exist_ok=True)
+        existed = (PROMPTS / f'{name}.txt').exists()
+        rows = {p['name']: p for p in load_prompts()}
+        (PROMPTS / f'{name}.txt').write_text(text + '\n')
+        rows[name] = {'name': name, 'bpm': bpm, 'key': key, 'text': text}
+        (PROMPTS / 'index.tsv').write_text('file\tbpm\tkey\tcharacters\n' + ''.join(
+            f"{r['name']}.txt\t{r['bpm']}\t{r['key']}\t{len(r['text'])}\n" for r in sorted(rows.values(), key=lambda r: r['name'])))
+    return name, existed
+
+
 def ranges(bars):
     out, run = [], []
     for b in sorted(set(bars)) + [None]:
@@ -635,7 +675,7 @@ class Handler(SimpleHTTPRequestHandler):
         bpm = max(40, min(220, int(float(data.get('bpm') or 120))))
         minutes = max(0.5, min(8.0, float(data.get('minutes') or 3)))
         spec = {'genre': genre, 'bpm': bpm, 'key': str(data.get('key') or 'your choice')[:30],
-                'theme': str(data.get('theme') or 'none given')[:400], 'bars': int(round(minutes * bpm / 4 / 4)) * 4}
+                'theme': str(data.get('theme') or 'none given')[:1200], 'bars': int(round(minutes * bpm / 4 / 4)) * 4}
         base = re.sub(r'[^a-z0-9]+', '-', genre.lower()).strip('-')[:28] or 'tune'
         with LOCK:
             n = 1
@@ -672,6 +712,8 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == '/api/state':
                 with LOCK:
                     return self.reply(self.state(q.get('piece') or CURRENT['piece']))
+            if u.path == '/api/prompts':
+                return self.reply({'prompts': load_prompts()})
             if u.path == '/api/drivers':
                 return self.reply({'drivers': ['claude'] + ['local:' + m for m in local_models()]})
             if u.path == '/api/code':
@@ -743,6 +785,9 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.reply({'error': 'refused: ' + problem}, 400)
             if u.path == '/api/new':
                 return self.new_tune(data)
+            if u.path == '/api/prompts':           # save a style prompt into prompts/
+                name, existed = save_prompt(data)
+                return self.reply({'saved': name, 'replaced': existed, 'prompts': load_prompts()})
             if u.path == '/api/packs':             # add a sample pack, or remove one
                 if data.get('remove'):
                     with LOCK:
