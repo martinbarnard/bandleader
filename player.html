@@ -185,8 +185,10 @@ function partOf(h) {
   return key;
 }
 
+// the token shows the server that a request comes from this page (the listener), not from a model's command
+const pageToken = fetch('/api/page-token').then((r) => r.json()).then((d) => d.token).catch(() => '');
 async function api(path, data) {
-  const r = await fetch(path, data ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : undefined);
+  const r = await fetch(path, data ? { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bandleader-Page': await pageToken }, body: JSON.stringify(data) } : undefined);
   return r.json();
 }
 
@@ -404,7 +406,7 @@ $('packadd').onclick = async () => {
   const ref = $('packref').value.trim();
   if (!ref) return;
   $('packmsg').textContent = 'installing…';
-  const r = await (await fetch('/api/packs', { method: 'POST', body: JSON.stringify({ ref }) })).json();
+  const r = await api('/api/packs', { ref });
   $('packmsg').textContent = r.error ? 'not installed: ' + r.error : r.message + '. Sounds: ' + (r.sounds || []).slice(0, 12).join(', ');
   if (!r.error) $('packref').value = '';
   await loadPacks(r.packs);

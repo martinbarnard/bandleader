@@ -8,7 +8,7 @@ Serves the player page, keeps a version history per piece, and hands typed reque
 Listens on 127.0.0.1 only. No authentication: anything on this machine can push code to the page.
 A request typed into the page starts a headless `claude -p` run, which uses the Claude account of whoever runs this.
 """
-import http.client, ipaddress, json, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import http.client, ipaddress, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
@@ -32,6 +32,7 @@ FFMPEG = shutil.which('ffmpeg') or 'ffmpeg'
 CLAUDE = shutil.which('claude') or 'claude'
 PYCMD = 'python3' if shutil.which('python3') else 'python'      # how the worker is told to run steer.py
 LOCAL_CONTEXT = 16384
+PAGE_TOKEN = secrets.token_urlsafe(24)     # handed to the page only; held in memory, in no file and in no command's output
 APPROVALS = {}      # pack installs a model asked for, waiting for the listener: id -> {ref, event, ok}
 PACKS = ROOT / 'samplepacks'           # sample packs the listener added: index.json plus any sample maps built here
 AUDIO = ('.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff', '.m4a')
@@ -776,6 +777,8 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == '/api/state':
                 with LOCK:
                     return self.reply(self.state(q.get('piece') or CURRENT['piece']))
+            if u.path == '/api/page-token':        # fetched by the page when it loads
+                return self.reply({'token': PAGE_TOKEN})
             if u.path == '/api/prompts':
                 return self.reply({'prompts': load_prompts()})
             if u.path == '/api/packs/search':
@@ -858,6 +861,8 @@ class Handler(SimpleHTTPRequestHandler):
                 name, existed = save_prompt(data)
                 return self.reply({'saved': name, 'replaced': existed, 'prompts': load_prompts()})
             if u.path == '/api/packs/decide':      # the listener approves or declines an install a model asked for
+                if not secrets.compare_digest(self.headers.get('X-Bandleader-Page') or '', PAGE_TOKEN):
+                    return self.reply({'error': 'only the listener\'s page can answer this'}, 403)
                 a = APPROVALS.get(str(data.get('id')))
                 if not a:
                     return self.reply({'error': 'that request is no longer waiting'}, 404)
@@ -866,14 +871,17 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({'ok': a['ok']})
             if u.path == '/api/packs':             # add a sample pack, or remove one
                 if data.get('remove'):
+                    if not secrets.compare_digest(self.headers.get('X-Bandleader-Page') or '', PAGE_TOKEN):
+                        return self.reply({'error': 'only the listener\'s page can remove a pack'}, 403)
                     with LOCK:
                         save_packs([p for p in load_packs() if p['ref'] != data['remove']])
                     return self.reply({'message': 'removed', 'packs': load_packs()})
                 try:
                     ref = normalise_ref(data.get('ref') or '')
-                    if data.get('ask') and not any(p['ref'].lower() == ref.lower() for p in load_packs()):
-                        # asked for by a model (through steer.py): wait for the listener to approve it in the page
-                        a = {'id': f'{time.time():.3f}', 'ref': ref, 'event': threading.Event(), 'ok': False}
+                    from_page = secrets.compare_digest(self.headers.get('X-Bandleader-Page') or '', PAGE_TOKEN)
+                    if not from_page and not any(p['ref'].lower() == ref.lower() for p in load_packs()):
+                        # not from the listener's page (a model, through steer.py): wait for the listener to approve it there
+                        a = {'id': secrets.token_urlsafe(12), 'ref': ref, 'event': threading.Event(), 'ok': False}
                         APPROVALS[a['id']] = a
                         answered = a['event'].wait(180)
                         APPROVALS.pop(a['id'], None)

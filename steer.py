@@ -83,7 +83,7 @@ def main():
         print(r.get('error') or f"{len(r.get('results', []))} packs found" + ('' if r.get('results') else '; try a broader word'))
         return
     if cmd == 'pack':                       # install a sample pack: github:user/repo or an address of a sample map
-        r = call('/api/packs', {'ref': rest[0], 'ask': True}, timeout=200)     # the listener approves it in the page
+        r = call('/api/packs', {'ref': rest[0]}, timeout=200)     # the listener approves it in the page
         print(r.get('message') or ('refused: ' + r.get('error', 'unknown problem')))
         if r.get('sounds'):
             print('sounds:', ' '.join(r['sounds'][:200]))
