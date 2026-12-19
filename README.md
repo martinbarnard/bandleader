@@ -23,7 +23,8 @@ machine for one person. Expect rough edges.
 - **Versions.** Each request makes one version, labelled with the request and the section. Undo, redo, or click any
   version to hear it.
 - **Loop a section, mute or solo a part, jump anywhere.** Space bar plays and pauses.
-- **New tune.** Give a genre, tempo, key, length and a mood; the model writes a whole piece in named sections.
+- **New tune.** Give a genre and a mood; the model writes a whole piece in named sections. Tempo and key are
+  optional: leave them empty and the model picks, and you steer from there.
   The form can load a saved style prompt from `prompts/` (28 are included) and save the current one back there.
 - **Export.** Renders the playing version offline and saves flac, mp3, ogg or wav.
 - **Sample packs.** Point it at a repository of samples and it installs them: type `github:user/repo` into the
@@ -129,6 +130,9 @@ two and lists only repositories that carry a Strudel index. Without a token GitH
 and descriptions, so common words ("breaks", "choir") find packs and specific ones ("oboe") often find nothing.
 With `GITHUB_TOKEN` set it also searches inside the indexes for a sound name; that path is written but untested.
 The Claude worker may run the search itself when no available sound fits a request.
+
+When a model asks to install a pack, the page shows the pack's name with Approve and Decline, and nothing is
+installed until you approve. Packs you add yourself, or name in your own request, install straight away.
 
 If a repository has no `strudel.json` index, or its index points at files that are not there, an index is built
 from the repository's audio files: one sound per folder, with top-level files under the repository's name.

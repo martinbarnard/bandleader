@@ -57,6 +57,7 @@
   #newform input { font: inherit; padding: .35rem .5rem; background: #0f1114; color: inherit; border: 1px solid #454b57; border-radius: 4px; }
   #about { margin: .4rem 0 .2rem; min-height: 1.4em; }
   #packs { margin: .5rem 0; font-size: 13px; }
+  #approvals div { margin: .5rem 0; padding: .5rem .7rem; background: #3a3214; border: 1px solid #ffcf5c; border-radius: 4px; }
   #packfound div { margin: .2rem 0; }
   #packfound button { padding: 0 .5rem; font-size: 12px; }
   #about button { padding: 0 .4rem; font-size: 12px; }
@@ -78,7 +79,7 @@
 <form id="newform">
   <select id="n_load" title="fill the form from a saved prompt in the prompts folder"><option value="">load a prompt…</option></select>
   <input id="n_genre" placeholder="genre, e.g. dub techno" size="22" required>
-  <input id="n_bpm" type="number" min="40" max="220" placeholder="bpm" style="width:5rem" required>
+  <input id="n_bpm" type="number" min="40" max="220" placeholder="bpm" style="width:5rem" title="tempo; leave empty to let the model choose">
   <input id="n_key" placeholder="key, e.g. F minor" size="12">
   <input id="n_minutes" type="number" min="0.5" max="8" step="0.5" value="3" style="width:4.5rem" title="length in minutes">
   <input id="n_theme" placeholder="theme or mood, in words" style="flex:1; min-width:16rem">
@@ -97,6 +98,7 @@
   <button id="send">Send</button>
 </form>
 <div id="requests"></div>
+<div id="approvals"></div>
 <div id="packs"><span class="dim">Sample packs:</span> <span id="packlist"></span>
   <input id="packref" autocomplete="off" placeholder="github:user/repo, or words to search for" style="width:20rem"> <button id="packadd">Add pack</button> <button id="packfind" title="look on GitHub for sample packs matching these words">Search GitHub</button>
   <span id="packmsg" class="dim"></span>
@@ -360,6 +362,19 @@ function drawRequests(st) {
 }
 
 // bring the page in line with the server: if the playing version changed, load it and swap it in without stopping
+// installs a model asked for wait here until the listener says yes or no
+let approvalsShown = '';
+function drawApprovals(list) {
+  const key = list.map((a) => a.id).join();
+  if (key === approvalsShown) return;
+  approvalsShown = key;
+  $('approvals').innerHTML = list.map((a) => `<div>The model wants to install the sample pack <b>${esc(a.ref)}</b> `
+    + `<button data-id="${esc(a.id)}" data-ok="1">Approve</button> <button data-id="${esc(a.id)}" data-ok="">Decline</button></div>`).join('');
+  for (const b of $('approvals').querySelectorAll('button')) {
+    b.onclick = async () => { b.parentElement.remove(); await api('/api/packs/decide', { id: b.dataset.id, ok: !!b.dataset.ok }); };
+  }
+}
+
 // sample packs the listener added: load each one once, before any code that uses it is evaluated
 const loadedPacks = new Set();
 async function loadPacks(packs) {
@@ -404,6 +419,7 @@ async function sync(st) {
   drawVersions(st);
   drawRequests(st);
   await loadPacks(st.packs);
+  drawApprovals(st.approvals || []);
   if (st.head !== version) {
     const text = await (await fetch(`/api/code?piece=${piece}&v=${st.head}`)).text();
     const first = version === 0;

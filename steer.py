@@ -5,7 +5,7 @@
     steer.py sheet <from>-<to> [piece]          event rows of the work file for those bars
     steer.py push "<prompt>" [--section S] [piece]   check the work file, then make it the playing version
     steer.py undo | redo | goto <n> [piece]
-    steer.py pack <github:user/repo>            install a sample pack
+    steer.py pack <github:user/repo>            install a sample pack (the listener approves it in the page)
     steer.py packsearch <words>                 look on GitHub for sample packs
 
 Edit the work file that status prints, then push. A work file that does not evaluate is refused, so the
@@ -19,11 +19,11 @@ import os
 URL = 'http://127.0.0.1:' + os.environ.get('BANDLEADER_PORT', '8765')
 
 
-def call(path, data=None):
+def call(path, data=None, timeout=10):
     req = urllib.request.Request(URL + path, data=json.dumps(data).encode() if data is not None else None,
                                  headers={'Content-Type': 'application/json'})
     try:
-        with urllib.request.urlopen(req, timeout=10) as r:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
             return json.loads(r.read())
     except urllib.error.HTTPError as e:
         return json.loads(e.read())
@@ -83,7 +83,7 @@ def main():
         print(r.get('error') or f"{len(r.get('results', []))} packs found" + ('' if r.get('results') else '; try a broader word'))
         return
     if cmd == 'pack':                       # install a sample pack: github:user/repo or an address of a sample map
-        r = call('/api/packs', {'ref': rest[0]})
+        r = call('/api/packs', {'ref': rest[0], 'ask': True}, timeout=200)     # the listener approves it in the page
         print(r.get('message') or ('refused: ' + r.get('error', 'unknown problem')))
         if r.get('sounds'):
             print('sounds:', ' '.join(r['sounds'][:200]))

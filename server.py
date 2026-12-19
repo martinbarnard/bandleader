@@ -32,6 +32,7 @@ FFMPEG = shutil.which('ffmpeg') or 'ffmpeg'
 CLAUDE = shutil.which('claude') or 'claude'
 PYCMD = 'python3' if shutil.which('python3') else 'python'      # how the worker is told to run steer.py
 LOCAL_CONTEXT = 16384
+APPROVALS = {}      # pack installs a model asked for, waiting for the listener: id -> {ref, event, ok}
 PACKS = ROOT / 'samplepacks'           # sample packs the listener added: index.json plus any sample maps built here
 AUDIO = ('.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff', '.m4a')
 PACK_REF = re.compile(r'github:[\w.-]+/[\w.-]+(?:/[\w.-]+)?|https://github\.com/[\w.-]+/[\w.-]+|https://[^\s\'"<>)]+\.json')
@@ -94,10 +95,10 @@ The file:
 
 PLAIN_COMPOSE = """Write a new piece of music as Strudel code.
 
-Genre: {genre}. Tempo: {bpm} bpm. Key: {key}. Length: about {bars} bars. Theme or mood: {theme}
+Genre: {genre}. Tempo: {tempo}. Key: {key}. Length: {length}. Theme or mood: {theme}
 
 Start with comments: a short profile of the genre (phrase length, drum feel, bass, harmony, how fast things change)
-and a section plan with bar numbers. Then setcpm({bpm}/4), constants for the parts, one named constant per section,
+and a section plan with bar numbers. Then setcpm({cpm}), constants for the parts, one named constant per section,
 and a final arrange(...) listing every section. Stay in the key; when chords play without a bass, include their
 roots. It must have a beginning, development and an end.
 
@@ -147,7 +148,7 @@ How to work:
 COMPOSE = """Write a new piece of music as Strudel code (the live-coding pattern language). A person will listen to it in
 a browser and then ask for changes section by section, so build it from clearly named sections.
 
-Genre: {genre}. Tempo: {bpm} bpm. Key: {key}. Length: about {bars} bars. Theme or mood: {theme}
+Genre: {genre}. Tempo: {tempo}. Key: {key}. Length: {length}. Theme or mood: {theme}
 
 File to write: sessions/{piece}/work.js (it is empty; edit only this file).
 
@@ -156,7 +157,7 @@ How to work:
   one of them first: they show the kind of profile to think through and Strudel code that is known to run.
 - Start the file with comments: a short profile of this genre (metre, phrase length, drum feel, bass, harmony, how
   fast things change, typical form), then a section plan with bar numbers.
-- First statement: setcpm({bpm}/4), so one cycle is one 4/4 bar. Then constants. The code must end with one
+- First statement: setcpm({cpm}), so one cycle is one 4/4 bar. Then constants. The code must end with one
   arrange([bars, sectionName], ...) call listing every section in order; each section is a named constant.
 - Sounds: only those listed in sounds.txt in this folder (synths, a default drum kit, 71 drum machines used with
   .bank("Name"), and sampled instruments). Read it and pick sounds that suit the genre. Notes as names, e.g.
@@ -174,7 +175,8 @@ Sample packs: besides sounds.txt you may use any sound from an installed pack li
 installed). If the listener names a pack that is not installed, install it with: python3 steer.py pack <github:user/repo
 or address>  and use the sound names it prints. If no available sound fits what the listener asked for, you may look
 for a pack with: python3 steer.py packsearch <one or two plain words, e.g. oboe>  It lists packs that can be
-installed. Install one only when it clearly has the sound, and say in your reply which pack you installed.
+installed. Install one only when it clearly has the sound. The listener is asked to approve each install in the page,
+so the command may wait a while; if they decline, carry on with the sounds you have and say so.
 Never write samples(...) in the piece; the player loads packs itself."""
 
 
@@ -722,16 +724,22 @@ class Handler(SimpleHTTPRequestHandler):
         d = folder(piece)
         meta = load(d)
         return {'piece': piece, 'pieces': pieces(), 'current': CURRENT['piece'], **meta, 'now': NOW.get(piece, {}),
-                'work': str(d / 'work.js'), 'requests': REQS.get(piece, [])[-6:], 'busy': piece in BUSY, 'packs': load_packs()}
+                'work': str(d / 'work.js'), 'requests': REQS.get(piece, [])[-6:], 'busy': piece in BUSY, 'packs': load_packs(),
+                'approvals': [{'id': a['id'], 'ref': a['ref']} for a in list(APPROVALS.values()) if not a['event'].is_set()]}
 
     def new_tune(self, data):
         genre = re.sub(r'\s+', ' ', str(data.get('genre') or '')).strip()[:80]
         if not genre:
             return self.reply({'error': 'a genre is needed'}, 400)
-        bpm = max(40, min(220, int(float(data.get('bpm') or 120))))
+        bpm = max(40, min(220, int(float(data['bpm'])))) if data.get('bpm') else None     # optional: the model picks one
         minutes = max(0.5, min(8.0, float(data.get('minutes') or 3)))
         spec = {'genre': genre, 'bpm': bpm, 'key': str(data.get('key') or 'your choice')[:30],
-                'theme': str(data.get('theme') or 'none given')[:1200], 'bars': int(round(minutes * bpm / 4 / 4)) * 4}
+                'theme': str(data.get('theme') or 'none given')[:1200]}
+        if bpm:
+            spec.update(tempo=f'{bpm} bpm', cpm=f'{bpm}/4', length=f'about {int(round(minutes * bpm / 4 / 4)) * 4} bars')
+        else:
+            spec.update(tempo='your choice: pick the tempo that suits the genre and the mood described',
+                        cpm='<the bpm you chose>/4', length=f'about {minutes:g} minutes; work out the number of bars from your tempo')
         base = re.sub(r'[^a-z0-9]+', '-', genre.lower()).strip('-')[:28] or 'tune'
         with LOCK:
             n = 1
@@ -743,7 +751,7 @@ class Handler(SimpleHTTPRequestHandler):
             (d / 'work.js').write_text('')
             save(d, {'head': 0, 'versions': [], 'spec': spec})
             BUSY.add(piece)
-            req = {'id': 1, 'text': f"new tune: {genre}, {bpm} bpm, {spec['key']}, {spec['bars']} bars. {spec['theme']}",
+            req = {'id': 1, 'text': f"new tune: {genre}, {spec['tempo'] if bpm else 'tempo left to the model'}, {spec['key']}, {spec['length']}. {spec['theme']}",
                    'section': '', 'status': 'working', 'reply': '', 'time': time.time(), 'driver': str(data.get('driver') or 'claude')}
             REQS[piece] = [req]
             threading.Thread(target=work_on, args=(piece, req, {}, spec), daemon=True).start()
@@ -849,13 +857,30 @@ class Handler(SimpleHTTPRequestHandler):
             if u.path == '/api/prompts':           # save a style prompt into prompts/
                 name, existed = save_prompt(data)
                 return self.reply({'saved': name, 'replaced': existed, 'prompts': load_prompts()})
+            if u.path == '/api/packs/decide':      # the listener approves or declines an install a model asked for
+                a = APPROVALS.get(str(data.get('id')))
+                if not a:
+                    return self.reply({'error': 'that request is no longer waiting'}, 404)
+                a['ok'] = bool(data.get('ok'))
+                a['event'].set()
+                return self.reply({'ok': a['ok']})
             if u.path == '/api/packs':             # add a sample pack, or remove one
                 if data.get('remove'):
                     with LOCK:
                         save_packs([p for p in load_packs() if p['ref'] != data['remove']])
                     return self.reply({'message': 'removed', 'packs': load_packs()})
                 try:
-                    entry, msg = install_pack(data.get('ref') or '')
+                    ref = normalise_ref(data.get('ref') or '')
+                    if data.get('ask') and not any(p['ref'].lower() == ref.lower() for p in load_packs()):
+                        # asked for by a model (through steer.py): wait for the listener to approve it in the page
+                        a = {'id': f'{time.time():.3f}', 'ref': ref, 'event': threading.Event(), 'ok': False}
+                        APPROVALS[a['id']] = a
+                        answered = a['event'].wait(180)
+                        APPROVALS.pop(a['id'], None)
+                        if not a['ok']:
+                            why = 'the listener declined' if answered else 'the listener did not answer within three minutes'
+                            return self.reply({'error': f'{ref} was not installed: {why}. Carry on without it and say so.', 'packs': load_packs()}, 403)
+                    entry, msg = install_pack(ref)
                 except ValueError as e:
                     return self.reply({'error': str(e), 'packs': load_packs()}, 400)
                 return self.reply({'message': msg, 'sounds': list(entry['sounds']), 'packs': load_packs()})
