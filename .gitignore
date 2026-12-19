@@ -1,0 +1,7 @@
+node_modules/
+sessions/
+exports/
+__pycache__/
+*.pyc
+samplepacks/
+.omc/

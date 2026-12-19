@@ -1,0 +1,18 @@
+{
+  "name": "bandleader",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Steer a piece of music written in Strudel by talking to it",
+  "license": "AGPL-3.0-or-later",
+  "scripts": {
+    "check-snippets": "node check.mjs"
+  },
+  "dependencies": {
+    "@strudel/core": "1.3.0",
+    "@strudel/mini": "1.3.0",
+    "@strudel/tonal": "1.3.0",
+    "@strudel/transpiler": "1.3.0",
+    "@strudel/web": "1.4.0"
+  }
+}

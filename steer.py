@@ -1,0 +1,115 @@
+#!/usr/bin/env python3
+"""Command-line side of the steering loop (what a model, or a person, uses to change the playing piece).
+
+    steer.py status [piece]                     where the listener is, the sections, the version list, the work file
+    steer.py sheet <from>-<to> [piece]          event rows of the work file for those bars
+    steer.py push "<prompt>" [--section S] [piece]   check the work file, then make it the playing version
+    steer.py undo | redo | goto <n> [piece]
+
+Edit the work file that status prints, then push. A work file that does not evaluate is refused, so the
+playing session never breaks.
+"""
+import csv, json, re, subprocess, sys, tempfile, time, urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent
+import os
+URL = 'http://127.0.0.1:' + os.environ.get('BANDLEADER_PORT', '8765')
+
+
+def call(path, data=None):
+    req = urllib.request.Request(URL + path, data=json.dumps(data).encode() if data is not None else None,
+                                 headers={'Content-Type': 'application/json'})
+    try:
+        with urllib.request.urlopen(req, timeout=10) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return json.loads(e.read())
+
+
+def sections(code):
+    out, at = [], 0
+    for m in re.finditer(r'\[\s*(\d+)\s*,\s*([A-Za-z_]\w*)\s*\]', code[code.rfind('arrange('):]):
+        out.append((m.group(2), at + 1, at + int(m.group(1)))); at += int(m.group(1))
+    return out
+
+
+def dump(work, bars, out=None):
+    node = ['node', '--permission', f'--allow-fs-read={ROOT}'] + ([f'--allow-fs-write={out}'] if out else [])   # see server.py
+    r = subprocess.run(node + [str(ROOT / 'dump.mjs'), str(work), str(bars)] + ([out] if out else []),
+                       capture_output=True, text=True, cwd=ROOT, timeout=120)
+    line = next((l for l in r.stdout.splitlines() if l.startswith(('OK', 'ERROR'))), 'ERROR ' + r.stderr[-300:])
+    return line
+
+
+def show(st):
+    if 'error' in st:
+        print('error:', st['error'])
+    now = st.get('now') or {}
+    work = Path(st['work'])
+    secs = sections(work.read_text())
+    print(f"piece {st['piece']}   playing version {st['head']}   work file {work}")
+    if now:
+        age = time.time() - now.get('seen', 0)
+        print(f"listener: bar {now.get('bar')}, section {now.get('section') or '-'}, "
+              f"{'looping' if now.get('loop') else 'not looping'}, {'playing' if now.get('playing') else 'stopped'}, "
+              f"muted: {', '.join(now.get('muted') or []) or 'none'}   (reported {age:.0f} s ago)")
+    else:
+        print('listener: the page has not reported yet')
+    print('sections: ' + '  '.join(f'{n} {a}-{b}' for n, a, b in secs))
+    for v in st['versions']:
+        mark = '>' if v['id'] == st['head'] else ' '
+        print(f" {mark} {v['id']:3d} (from {v['parent']})  [{v['section'] or 'whole piece'}]  {v['prompt']}")
+
+
+def main():
+    a = sys.argv[1:]
+    if not a:
+        sys.exit(__doc__)
+    cmd, rest = a[0], a[1:]
+    section = ''
+    if '--section' in rest:
+        i = rest.index('--section'); section = rest[i + 1]; del rest[i:i + 2]
+    if cmd == 'pack':                       # install a sample pack: github:user/repo or an address of a sample map
+        r = call('/api/packs', {'ref': rest[0]})
+        print(r.get('message') or ('refused: ' + r.get('error', 'unknown problem')))
+        if r.get('sounds'):
+            print('sounds:', ' '.join(r['sounds'][:200]))
+        return
+    pieces = call('/api/state')['pieces']
+    piece = next((x for x in rest if x in pieces), None)
+    rest = [x for x in rest if x not in pieces]
+    st = call('/api/state' + (f'?piece={piece}' if piece else ''))
+    piece, work = st['piece'], Path(st['work'])
+    if cmd == 'status':
+        show(st)
+    elif cmd == 'sheet':
+        lo, hi = (int(x) for x in rest[0].split('-'))
+        with tempfile.NamedTemporaryFile(suffix='.csv') as f:
+            line = dump(work, hi, f.name)
+            print(line)
+            if line.startswith('OK'):
+                rows = list(csv.reader(open(f.name)))
+                print(','.join(rows[0]))
+                for r in rows[1:]:
+                    if lo <= int(r[0]) <= hi:
+                        print(','.join(r))
+    elif cmd == 'push':
+        code = work.read_text()
+        bars = sum(b - a + 1 for _, a, b in sections(code)) or 8
+        line = dump(work, bars)
+        print(line)
+        if not line.startswith('OK'):
+            sys.exit('refused: the work file does not evaluate; the playing version is unchanged')
+        if 'events=0 ' in line or not sections(code):
+            sys.exit('refused: the work file plays nothing or has no arrange(...) section list; the playing version is unchanged')
+        show(call('/api/push', {'piece': piece, 'code': code, 'prompt': rest[0] if rest else '', 'section': section}))
+    elif cmd in ('undo', 'redo'):
+        show(call('/api/head', {'piece': piece, 'step': -1 if cmd == 'undo' else 1}))
+    elif cmd == 'goto':
+        show(call('/api/head', {'piece': piece, 'v': int(rest[0])}))
+    else:
+        sys.exit(__doc__)
+
+
+main()

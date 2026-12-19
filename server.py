@@ -1,0 +1,769 @@
+#!/usr/bin/env python3
+"""Bandleader: steer a piece of music written in Strudel by talking to it.
+
+Serves the player page, keeps a version history per piece, and hands typed requests to a model.
+
+    python3 server.py          # http://127.0.0.1:8765/player.html  (BANDLEADER_PORT changes the port)
+
+Listens on 127.0.0.1 only. No authentication: anything on this machine can push code to the page.
+A request typed into the page starts a headless `claude -p` run, which uses the Claude account of whoever runs this.
+"""
+import ipaddress, json, os, re, shutil, socket, subprocess, tempfile, threading, time, urllib.error, urllib.request
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse, parse_qs, quote
+
+ROOT = Path(__file__).resolve().parent
+SESS = ROOT / 'sessions'
+ORIGINALS = sorted(p.stem for p in (ROOT / 'pieces').glob('*.js'))   # example pieces; new tunes get a folder under sessions/
+LOCK = threading.Lock()
+NOW = {}            # what the page last reported, per piece
+CURRENT = {'piece': ORIGINALS[0]}
+PORT = int(os.environ.get('BANDLEADER_PORT', '8765'))
+REQS = {}           # requests typed into the page, per piece
+BUSY = set()        # pieces with a request being worked on
+MODEL = os.environ.get('STEER_MODEL', '')   # empty: whatever the claude command uses by default
+BASE_URL = os.environ.get('STEER_BASE_URL', '')   # empty: Anthropic's own service
+LOCAL_URL = os.environ.get('STEER_LOCAL_URL', 'http://localhost:1234')   # LM Studio (or any OpenAI-style server)
+LMS = os.path.expanduser('~/.lmstudio/bin/lms')
+LOCAL_CONTEXT = 16384
+PACKS = ROOT / 'samplepacks'           # sample packs the listener added: index.json plus any sample maps built here
+AUDIO = ('.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff', '.m4a')
+PACK_REF = re.compile(r'github:[\w.-]+/[\w.-]+(?:/[\w.-]+)?|https://github\.com/[\w.-]+/[\w.-]+|https://[^\s\'"<>)]+\.json')
+RAW = 'https://raw.githubusercontent.com'
+# Pieces are model-written JavaScript. Node's permission mode lets the check read this folder and nothing else:
+# no writing files, no starting programs, no network.
+NODE = ['node', '--permission', f'--allow-fs-read={ROOT}']
+
+PLAIN_RULES = """You edit music written as Strudel code (a JavaScript pattern language). Rules of this codebase:
+- setcpm(bpm/4) is the first statement, so one cycle is one 4/4 bar.
+- The code ends with one arrange([bars, sectionName], ...) call; each section is a named constant, usually a stack(...) of parts.
+- Use only sounds from the list of available sounds at the end of these rules.
+- Notes are names such as a1, c#3, eb4. Pattern strings are double-quoted mini-notation: "a b" is a sequence,
+  "~" a rest, "[a b]" a subdivision, "a*4" a repeat, "<a b>" one per bar in turn, "[a,c,e]" a chord.
+- Common functions: s, note, stack, arrange, gain, lpf, hpf, room, delay, distort, attack, decay, sustain, release,
+  struct, mask, slow, fast. Use only functions already used in the file unless you are sure another exists.
+- Never use template literals (backticks) for pattern strings. Never declare the same constant twice.
+- The listener may not know the code's names or the sound engine's names. They say "kick", "the voice", "that
+  80s drum", "keys". Work out which part in the code they mean and which real sound fits best, from the list of
+  available sounds below. Choosing the closest match is your job; do not ask them to rephrase.
+
+Available sounds:
+
+""" + (ROOT / 'sounds.txt').read_text()
+
+PLAIN_EDIT = """A person is listening to the piece below and asked for a change.
+
+Sections, in order, with their bars: {sections}
+The listener is at bar {bar}, in section "{section}", {loop}. {selected}
+
+Their request: {text}
+
+If the request is about one section, change only that section: when a constant it uses is shared with other
+sections, add a copy under a new name and use the copy in that section, so the others stay as they are. If it is
+clearly about the whole piece, change it everywhere.
+
+Reply with one or more edit blocks in exactly this form, and nothing else before them:
+
+<<<<<<< SEARCH
+(lines copied exactly from the file)
+=======
+(the lines that replace them)
+>>>>>>> REPLACE
+
+Each SEARCH text must appear exactly once in the file, so copy whole lines. To add new lines, search for the line
+they go next to and repeat it in the replacement. After the last block write one line starting with SUMMARY: that
+tells the listener in a plain sentence what you changed.
+
+The file:
+
+{code}"""
+
+PLAIN_COMPOSE = """Write a new piece of music as Strudel code.
+
+Genre: {genre}. Tempo: {bpm} bpm. Key: {key}. Length: about {bars} bars. Theme or mood: {theme}
+
+Start with comments: a short profile of the genre (phrase length, drum feel, bass, harmony, how fast things change)
+and a section plan with bar numbers. Then setcpm({bpm}/4), constants for the parts, one named constant per section,
+and a final arrange(...) listing every section. Stay in the key; when chords play without a bass, include their
+roots. It must have a beginning, development and an end.
+
+Reply with the whole file in one ```js block, then one line starting with SUMMARY: describing the piece.
+
+A short example of the form (different genre, far shorter than yours):
+
+setcpm(120/4)
+const kick = s("bd*4").gain(0.9)
+const hats = s("hh*8").gain("0.4 0.2")
+const bass = note("<a1 a1 f1 g1>").struct("~ x ~ x").s("sawtooth").lpf(500)
+const keys = note("<[a3,c4,e4] [a3,c4,e4] [f3,a3,c4] [g3,b3,d4]>").s("triangle").gain(0.3).room(0.5)
+const intro = stack(kick, hats)
+const main = stack(kick, hats, bass, keys)
+const outro = stack(hats, keys)
+arrange([8, intro], [16, main], [8, outro])"""
+
+BRIEF = """You are steering a piece of music written as Strudel code while a person listens to it in a browser.
+They typed a request. Make the change and push it; the page then swaps your version in while it plays.
+
+Piece: {piece}. File to edit: sessions/{piece}/work.js (edit only this file).
+Sections, in order, with their bars: {sections}
+The listener is at bar {bar}, in section "{section}", {loop}. Muted sounds: {muted}.
+{selected}
+
+Their request: {text}
+
+How to work:
+- Read the work file first. Sections are the named constants listed in the final arrange(...) call.
+- If the request is about one section (by name, or "this", "here", "the chorus"), change only that section. When a
+  constant or note string it uses is shared with other sections, make a copy under a new name for this section and
+  change the copy, so the other sections stay as they are.
+- If the request is clearly about the whole piece (tempo, "everywhere", "throughout"), change it for the whole piece.
+- Keep these rules: setcpm(...) stays the first statement; the code ends with one arrange(...) of [bars, name]
+  pairs; use only sounds listed in sounds.txt (read it when a request is about a sound); pattern strings are
+  double-quoted; never build pattern strings with template literals. Keep section lengths unless asked otherwise.
+- The listener may not know the code's names or the sound engine's names. They say "kick", "the voice", "that
+  80s drum", "keys". Work out which part in the code they mean and which real sound fits best, from
+  sounds.txt. Choosing the closest match is your job; do not ask them to rephrase.
+- You cannot hear the result. If you need to check which notes play, run: python3 steer.py sheet <from>-<to> {piece}
+- When the edit is done, run: python3 steer.py push "<the request, shortened to under 80 characters>" {flag}{piece}
+  Leave out --section only when the change is for the whole piece. If the output says "refused", fix the file and
+  push again. Run no other commands.
+- Finish with one or two plain sentences telling the listener what you changed. No code, no headings."""
+
+
+COMPOSE = """Write a new piece of music as Strudel code (the live-coding pattern language). A person will listen to it in
+a browser and then ask for changes section by section, so build it from clearly named sections.
+
+Genre: {genre}. Tempo: {bpm} bpm. Key: {key}. Length: about {bars} bars. Theme or mood: {theme}
+
+File to write: sessions/{piece}/work.js (it is empty; edit only this file).
+
+How to work:
+- packs/deep-house.md and packs/industrial-rock.md each hold a genre profile and checked snippets for one genre. Read
+  one of them first: they show the kind of profile to think through and Strudel code that is known to run.
+- Start the file with comments: a short profile of this genre (metre, phrase length, drum feel, bass, harmony, how
+  fast things change, typical form), then a section plan with bar numbers.
+- First statement: setcpm({bpm}/4), so one cycle is one 4/4 bar. Then constants. The code must end with one
+  arrange([bars, sectionName], ...) call listing every section in order; each section is a named constant.
+- Sounds: only those listed in sounds.txt in this folder (synths, a default drum kit, 71 drum machines used with
+  .bank("Name"), and sampled instruments). Read it and pick sounds that suit the genre. Notes as names, e.g.
+  note("a1 c2"). Pattern strings double-quoted; never build them with template literals. No samples(), no `$:`.
+- Stay in the key. When chords play without a bass under them, include their root notes.
+- It must be a whole piece with a beginning, development and an end, following the genre's own way of changing.
+- When the file is written, run: python3 steer.py push "new tune: {genre}" {piece}
+  If the output says "refused", fix the file and push again. Run no other commands except
+  python3 steer.py sheet <from>-<to> {piece} if you want to check which notes play.
+- Finish with one or two plain sentences describing the piece for the listener. No code, no headings."""
+
+
+PACK_HELP = """
+Sample packs: besides sounds.txt you may use any sound from an installed pack listed above (if none is listed, none is
+installed). If the listener names a pack that is not installed, install it with: python3 steer.py pack <github:user/repo
+or address>  and use the sound names it prints. Never write samples(...) in the piece; the player loads packs itself."""
+
+
+def public_https(url):
+    """Pack addresses come from strangers' files, so only fetch https addresses on the public internet: nothing on this
+    machine or the local network."""
+    u = urlparse(url)
+    if u.scheme != 'https' or not u.hostname:
+        raise ValueError(f'only https addresses are fetched, not {url[:80]}')
+    try:
+        addrs = {a[4][0] for a in socket.getaddrinfo(u.hostname, u.port or 443, proto=socket.IPPROTO_TCP)}
+    except OSError as e:
+        raise ValueError(f'{u.hostname} does not resolve: {e}')
+    if not addrs or not all(ipaddress.ip_address(a.split('%')[0]).is_global for a in addrs):
+        raise ValueError(f'{u.hostname} is not a public address')
+    return url
+
+
+class CheckedRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        public_https(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+OPENER = urllib.request.build_opener(CheckedRedirect)
+
+
+def fetch(url, method='GET', limit=4_000_000):
+    req = urllib.request.Request(public_https(url), method=method, headers={'User-Agent': 'bandleader'})
+    with OPENER.open(req, timeout=20) as r:
+        return r.read(limit) if method == 'GET' else b''
+
+
+def reachable(url):
+    try:
+        fetch(url, 'HEAD')
+        return True
+    except (urllib.error.URLError, OSError, ValueError):
+        return False
+
+
+def load_packs():
+    try:
+        return json.loads((PACKS / 'index.json').read_text())
+    except (FileNotFoundError, ValueError):
+        return []
+
+
+def save_packs(packs):
+    PACKS.mkdir(exist_ok=True)
+    (PACKS / 'index.json').write_text(json.dumps(packs, indent=1))
+
+
+def normalise_ref(ref):
+    """Accept github:user/repo[/branch], a github.com repository address, or an https address of a sample map (.json)."""
+    ref = str(ref).strip().strip('\'"`),.;')
+    m = re.fullmatch(r'https://github\.com/([\w.-]+)/([\w.-]+?)(?:\.git)?/?', ref)
+    if m:
+        ref = f'github:{m[1]}/{m[2]}'
+    if re.fullmatch(r'github:\w[\w.-]*/\w[\w.-]*(/\w[\w.-]*)?', ref) or re.fullmatch(r'https://[^\s\'"<>]+\.json', ref):
+        return ref
+    raise ValueError('a pack is named as github:user/repo, a github.com repository address, or an https address ending in .json')
+
+
+def map_sounds(m, base):
+    """A Strudel sample map as {sound name: [file addresses]}."""
+    if base.startswith('github:'):
+        base = f"{RAW}/{base[7:].strip('/')}/"
+    out = {}
+    for name, v in m.items():
+        if name.startswith('_'):
+            continue
+        files = [v] if isinstance(v, str) else v if isinstance(v, list) else \
+            [x for vv in v.values() for x in (vv if isinstance(vv, list) else [vv])] if isinstance(v, dict) else []
+        out[name] = [f if f.startswith('http') else base + f for f in files if isinstance(f, str)]
+    return out
+
+
+def install_pack(ref):
+    """Make a sample pack available to the player and the models. Returns (entry, message).
+
+    Uses the pack's own index (strudel.json) when it works. When a GitHub repository has no index, or its index
+    points at files that are not there, an index is built from the audio files in the repository: one sound per
+    folder, files at the top level under the repository's name."""
+    ref = normalise_ref(ref)
+    for p in load_packs():
+        if p['ref'].lower() == ref.lower():
+            return p, 'already installed'
+    gh = ref.startswith('github:')
+    user, repo, branch = (ref[7:].split('/') + [None])[:3] if gh else (None, None, None)
+    url = f"{RAW}/{user}/{repo}/{branch or 'main'}/strudel.json" if gh else ref
+    note = ''
+    try:
+        m = json.loads(fetch(url))
+        if not isinstance(m, dict):
+            raise ValueError('the index is not a sample map')
+        sounds = map_sounds(m, m.get('_base') or url.rsplit('/', 1)[0] + '/')
+        if not sounds:
+            raise ValueError('the index lists no sounds')
+        broken = [n for n, fs in list(sounds.items())[:12] if not fs or not reachable(fs[0])]
+        if broken:
+            raise ValueError('its index points at files that are not there (' + ', '.join(broken[:4]) + ')')
+        load = url
+    except (urllib.error.URLError, OSError, ValueError) as e:
+        if not gh:
+            raise ValueError(f'could not use {ref}: {e}')
+        api = f'https://api.github.com/repos/{user}/{repo}'
+        try:
+            branch = branch or json.loads(fetch(api))['default_branch']
+            tree = json.loads(fetch(f'{api}/git/trees/{branch}?recursive=1', limit=30_000_000)).get('tree', [])
+        except (urllib.error.URLError, OSError, ValueError, KeyError) as e2:
+            raise ValueError(f'could not read the repository {user}/{repo}: {e2}')
+        groups = {}
+        for t in tree:
+            path = t.get('path', '')
+            if t.get('type') == 'blob' and path.lower().endswith(AUDIO):
+                parent = path.rsplit('/', 2)[-2] if '/' in path else repo
+                name = re.sub(r'[^a-z0-9]+', '_', parent.lower()).strip('_') or 'pack'
+                groups.setdefault(name, []).append(path)
+        if not groups:
+            raise ValueError(f'{user}/{repo} has no working index and no audio files')
+        base = f'{RAW}/{user}/{repo}/{branch}/'
+        PACKS.mkdir(exist_ok=True)
+        slug = re.sub(r'[^a-z0-9]+', '-', ref.lower()).strip('-')
+        (PACKS / f'{slug}.json').write_text(json.dumps({'_base': base, **{n: [quote(p) for p in sorted(ps)] for n, ps in groups.items()}}))
+        sounds = {n: [base + p for p in sorted(ps)] for n, ps in groups.items()}
+        load = f'/samplepacks/{slug}.json'
+        note = f'index built here from the repository\'s audio files ({e})'
+    # sound and file names come from someone else's repository and end up in model prompts: plain name characters only
+    clean = lambda f: re.sub(r'[^\w.-]', '_', f.rsplit('/', 1)[-1])[:48]
+    entry = {'ref': ref, 'load': load, 'note': note, 'added': time.strftime('%Y-%m-%d'),
+             'sounds': {n: {'n': len(fs), 'files': [clean(f) for f in fs[:8]]} for n, fs in sounds.items()
+                        if re.fullmatch(r'[\w.-]{1,48}', n)}}
+    if not entry['sounds']:
+        raise ValueError('the pack has no usable sound names')
+    with LOCK:
+        packs = [p for p in load_packs() if p['ref'].lower() != ref.lower()] + [entry]
+        save_packs(packs)
+    count = sum(s['n'] for s in entry['sounds'].values())
+    return entry, f"installed {ref}: {len(entry['sounds'])} sounds, {count} files" + (f' ({note})' if note else '')
+
+
+def packs_text():
+    """What the models are told about the installed packs."""
+    packs = load_packs()
+    if not packs:
+        return ''
+    out = ['', '## Sample packs the listener installed. Use them like any other sample: s("name"); s("name:1") is the',
+           '## second file. A recorded loop such as a breakbeat needs fitting to the tempo: s("name").loopAt(2) stretches',
+           '## it over 2 bars; add .chop(8) to cut it into 8 pieces that can be filtered or rearranged.']
+    for p in packs:
+        out.append(f"pack {p['ref']}:")
+        names = list(p['sounds'].items())
+        if len(names) > 20:                 # a big pack: names and file counts only, to keep the prompt short
+            out.append('  ' + ' '.join(f"{name}({s['n']})" for name, s in names[:400]))
+        else:                               # a small pack: file names too, since they often say what the sound is
+            for name, s in names:
+                more = f", … ({s['n']} files)" if s['n'] > len(s['files'][:4]) else ''
+                out.append(f"  {name}: {', '.join(s['files'][:4])}{more}")
+    return '\n'.join(out) + '\n'
+
+
+def packs_for(req):
+    """Install any pack the request names, so "add breaks from github:user/repo" just works. Returns text for the model."""
+    notes = []
+    for ref in dict.fromkeys(PACK_REF.findall(req.get('text', ''))):
+        try:
+            entry, msg = install_pack(ref)
+            notes.append(f"{msg}. Its sounds: {', '.join(list(entry['sounds'])[:30])}")
+        except ValueError as e:
+            notes.append(f'{ref} could NOT be installed: {e}. Tell the listener this plainly.')
+    req['packs'] = notes
+    text = packs_text()
+    if notes:
+        text += '\nSample packs named in this request:\n' + '\n'.join('- ' + n for n in notes) + '\n'
+    return text
+
+
+def ranges(bars):
+    out, run = [], []
+    for b in sorted(set(bars)) + [None]:
+        if run and b == run[-1] + 1:
+            run.append(b)
+        else:
+            if run:
+                out.append(str(run[0]) if len(run) == 1 else f'{run[0]}-{run[-1]}')
+            run = [b]
+    return ', '.join(out)
+
+
+def selected_line(now):
+    marks = now.get('targets') or []
+    if marks:
+        lines = ['They have marked these cells on the timeline (part, where, and the code behind it):']
+        for m in marks[:20]:
+            lines.append(f"- part \"{m.get('part')}\" (sound {', '.join(m.get('sounds') or [])}; code lines "
+                         f"{', '.join(str(x) for x in m.get('lines') or [])}): bars {ranges(m.get('bars') or [])}"
+                         + (f" [{m.get('where')}]" if m.get('where') else ''))
+        lines.append('The marks show what they are pointing at. Their words say how far the change should reach '
+                     '("here", "in the intro", "across the song"); when the words give no reach, change only the marked bars\' sections.')
+        return '\n'.join(lines)
+    sel = now.get('selected') or {}
+    if not sel.get('sound'):
+        return 'They have not marked a particular part.'
+    notes = ', '.join(sel.get('notes') or [])
+    return (f"They have selected the part played by \"{sel['sound']}\" that comes from code lines "
+            f"{', '.join(str(x) for x in sel.get('lines') or [])}" + (f", and in it the note(s) {notes}" if notes else '')
+            + '. Read the request as being about that selection.')
+
+
+def total_bars(code):
+    return sum(int(m.group(1)) for m in re.finditer(r'\[\s*(\d+)\s*,\s*[A-Za-z_]\w*\s*\]', code[code.rfind('arrange('):]))
+
+
+def check_code(code):
+    """None if the code evaluates and plays something, else a message saying what is wrong."""
+    bars = total_bars(code)
+    if not bars:
+        return 'the code has no final arrange([bars, section], ...) call'
+    if not re.search(r'setcpm\(\s*[\d.]+\s*/\s*4\s*\)', code):
+        return 'the code must set its tempo as setcpm(<bpm>/4), so that one cycle is one bar'
+    with tempfile.NamedTemporaryFile('w', suffix='.js', dir=ROOT, delete=False) as f:
+        f.write(code)
+    try:
+        r = subprocess.run(NODE + [str(ROOT / 'dump.mjs'), f.name, str(bars)], capture_output=True, text=True, cwd=ROOT, timeout=120)
+    except subprocess.TimeoutExpired:
+        return 'the code took more than two minutes to evaluate'
+    finally:
+        os.unlink(f.name)
+    line = next((l for l in r.stdout.splitlines() if l.startswith(('OK', 'ERROR'))), 'ERROR ' + r.stderr[-300:])
+    if line.startswith('ERROR'):
+        return 'the code does not run: ' + line[6:]
+    if 'events=0 ' in line:
+        return 'the code runs but plays nothing'
+    return None
+
+
+def push_version(d, code, prompt, section, parent=None):
+    meta = load(d)
+    v = max((x['id'] for x in meta['versions']), default=0) + 1
+    (d / f'v{v:03d}.js').write_text(code)
+    meta['versions'].append({'id': v, 'parent': meta['head'] if parent is None else parent, 'prompt': prompt, 'section': section, 'time': time.time()})
+    move_head(d, meta, v)
+    return v
+
+
+def local_models():
+    try:
+        with urllib.request.urlopen(LOCAL_URL + '/v1/models', timeout=2) as r:
+            return [m['id'] for m in json.loads(r.read())['data'] if 'embed' not in m['id']]
+    except Exception:
+        return []
+
+
+def ensure_loaded(model):
+    """LM Studio loads on demand with a small context; load it ourselves with enough room for a whole piece."""
+    if not os.path.exists(LMS):
+        return
+    ps = subprocess.run([LMS, 'ps'], capture_output=True, text=True, timeout=60).stdout
+    if any(model in l and str(LOCAL_CONTEXT) in l for l in ps.splitlines()):
+        return
+    subprocess.run([LMS, 'unload', '--all'], capture_output=True, timeout=120)
+    subprocess.run([LMS, 'load', model, '--context-length', str(LOCAL_CONTEXT), '--gpu', 'max', '-y'], capture_output=True, timeout=600)
+
+
+def chat(model, messages):
+    body = json.dumps({'model': model, 'messages': messages, 'temperature': 0.3, 'max_tokens': 7000}).encode()
+    req = urllib.request.Request(LOCAL_URL + '/v1/chat/completions', data=body, headers={'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=900) as r:
+        text = json.loads(r.read())['choices'][0]['message']['content'] or ''
+    return re.sub(r'<think>.*?</think>', '', text, flags=re.S)
+
+
+def apply_edits(code, reply):
+    blocks = re.findall(r'<<<<<<< SEARCH\n(.*?)\n=======\n(.*?)\n?>>>>>>> REPLACE', reply, re.S)
+    if not blocks:
+        return None, 'no edit blocks were found in the reply; use the SEARCH / REPLACE form exactly'
+    for find, put in blocks:
+        n = code.count(find)
+        if n != 1:
+            return None, f'this SEARCH text appears {n} times in the file, it must appear exactly once:\n{find[:200]}'
+        code = code.replace(find, put)
+    return code, None
+
+
+def plain_work(piece, req, now, compose, model):
+    """Drive a local model without tools: send the file and the request, apply what comes back, check it, push it."""
+    d = folder(piece)
+    with LOCK:
+        before = load(d)['head']
+        code = code_of(d, before) if before else ''
+    ensure_loaded(model)
+    section = now.get('section') or ''
+    if compose:
+        ask = PLAIN_COMPOSE.format(**compose)
+    else:
+        ask = PLAIN_EDIT.format(sections=section_list(code), bar=now.get('bar', 1), section=section or 'none',
+                                loop='looping that section' if now.get('loop') else 'playing straight through',
+                                selected=selected_line(now), text=req['text'], code=code)
+    messages = [{'role': 'system', 'content': PLAIN_RULES + packs_for(req)}, {'role': 'user', 'content': ask}]
+    problem = 'no reply'
+    for attempt in range(1, 4):
+        req['reply'] = f'attempt {attempt} of 3' + (f' (last problem: {problem})' if attempt > 1 else '')
+        reply = chat(model, messages)
+        if compose:
+            m = re.findall(r'```(?:js|javascript)?\n(.*?)```', reply, re.S)
+            new, problem = (m[-1], None) if m else (None, 'no ```js block was found in the reply')
+        else:
+            new, problem = apply_edits(code, reply)
+        if new is not None and new.strip() == code.strip():
+            problem = 'the edits changed nothing'
+        if not problem:
+            problem = check_code(new)
+        if not problem:
+            summary = (re.findall(r'SUMMARY:\s*(.+)', reply) or ['(the model gave no summary)'])[-1].strip()
+            with LOCK:
+                v = push_version(d, new, req['text'][:80] if not compose else f"new tune: {compose['genre']}", section, parent=before)
+            req.update(status='done', version=v, reply=summary + (f' (took {attempt} attempts)' if attempt > 1 else ''))
+            return
+        messages += [{'role': 'assistant', 'content': reply[-3000:]},
+                     {'role': 'user', 'content': f'That could not be used: {problem}\nSend corrected output in the same form.'}]
+    req.update(status='no change made', version=None, reply=f'Gave up after 3 attempts. Last problem: {problem}'[:600])
+
+
+def section_list(code):
+    out, at = [], 0
+    for m in re.finditer(r'\[\s*(\d+)\s*,\s*([A-Za-z_]\w*)\s*\]', code[code.rfind('arrange('):]):
+        out.append(f'{m.group(2)} {at + 1}-{at + int(m.group(1))}'); at += int(m.group(1))
+    return ', '.join(out)
+
+
+def work_on(piece, req, now, compose=None):
+    """Hand one typed request to a headless Claude Code run, then record what happened."""
+    d = folder(piece)
+    try:
+        driver = req.get('driver') or 'claude'
+        if driver.startswith('local:'):
+            if driver[6:] not in local_models():
+                raise ValueError(f'{driver[6:]} is not a model the local server offers')
+            return plain_work(piece, req, now, compose, driver[6:])
+        with LOCK:
+            meta = load(d)
+            before = meta['head']
+            code = code_of(d, before) if before else ''
+            (d / 'work.js').write_text(code)      # always start from the version that is playing
+        section = now.get('section') or ''
+        brief = COMPOSE.format(piece=piece, **compose) if compose else BRIEF.format(piece=piece, sections=section_list(code), bar=now.get('bar', 1), section=section or 'none',
+                             loop='looping that section' if now.get('loop') else 'playing straight through',
+                             muted=', '.join(now.get('muted') or []) or 'none', text=req['text'], selected=selected_line(now),
+                             flag=f'--section {section} ' if section else '')
+        brief += '\n' + packs_for(req) + PACK_HELP
+        cmd = ['claude', '-p', '--tools', 'Read,Edit,Bash', '--allowedTools', 'Read', f"Edit(/{d / 'work.js'})", 'Bash(python3 steer.py:*)',
+               '--strict-mcp-config']
+        if MODEL:
+            cmd += ['--model', MODEL]
+        env = dict(os.environ)
+        if BASE_URL:                           # a local server that speaks the Anthropic API (LM Studio, Ollama)
+            env.update(ANTHROPIC_BASE_URL=BASE_URL, ANTHROPIC_AUTH_TOKEN=os.environ.get('STEER_TOKEN', 'local'),
+                       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+        r = subprocess.run(cmd, input=brief, capture_output=True, text=True, cwd=ROOT, timeout=600, env=env)
+        with LOCK:
+            after = load(d)['head']
+        req['reply'] = (r.stdout.strip() or r.stderr.strip())[-600:]
+        req['status'] = 'done' if after != before else 'no change made'
+        req['version'] = after if after != before else None
+    except subprocess.TimeoutExpired:
+        req.update(status='timed out', reply='The model took more than ten minutes.')
+    except Exception as e:                      # keep the server alive whatever the worker does
+        req.update(status='failed', reply=f'{type(e).__name__}: {e}'[:300])
+    finally:
+        req['seconds'] = round(time.time() - req['time'])
+        BUSY.discard(piece)
+
+
+def pieces():
+    made = sorted(d.name for d in SESS.glob('*') if (d / 'meta.json').exists() and d.name not in ORIGINALS)
+    return ORIGINALS + made
+
+
+def folder(piece):
+    if not re.fullmatch(r'[A-Za-z0-9-]{1,40}', piece or ''):
+        raise KeyError(piece)
+    d = SESS / piece
+    if not (d / 'meta.json').exists():
+        if piece not in ORIGINALS:
+            raise KeyError(piece)
+        d.mkdir(parents=True, exist_ok=True)
+        shutil.copy(ROOT / 'pieces' / f'{piece}.js', d / 'v001.js')
+        shutil.copy(ROOT / 'pieces' / f'{piece}.js', d / 'work.js')
+        save(d, {'head': 1, 'versions': [{'id': 1, 'parent': 0, 'prompt': 'original', 'section': '', 'time': time.time()}]})
+    return d
+
+
+def load(d):
+    return json.loads((d / 'meta.json').read_text())
+
+
+def save(d, meta):
+    (d / 'meta.json').write_text(json.dumps(meta, indent=1))
+
+
+def code_of(d, v):
+    return (d / f'v{v:03d}.js').read_text()
+
+
+def move_head(d, meta, v):
+    if not any(x['id'] == v for x in meta['versions']):
+        raise KeyError(v)
+    meta['head'] = v
+    save(d, meta)
+    (d / 'work.js').write_text(code_of(d, v))
+
+
+class Handler(SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=str(ROOT), **kw)
+
+    def log_message(self, *a):
+        pass
+
+    def end_headers(self):
+        self.send_header('Cache-Control', 'no-store')
+        super().end_headers()
+
+    def reply(self, obj, status=200, kind='application/json'):
+        body = obj.encode() if isinstance(obj, str) else json.dumps(obj).encode()
+        self.send_response(status)
+        self.send_header('Content-Type', kind)
+        self.send_header('Content-Length', str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def state(self, piece):
+        d = folder(piece)
+        meta = load(d)
+        return {'piece': piece, 'pieces': pieces(), 'current': CURRENT['piece'], **meta, 'now': NOW.get(piece, {}),
+                'work': str(d / 'work.js'), 'requests': REQS.get(piece, [])[-6:], 'busy': piece in BUSY, 'packs': load_packs()}
+
+    def new_tune(self, data):
+        genre = re.sub(r'\s+', ' ', str(data.get('genre') or '')).strip()[:80]
+        if not genre:
+            return self.reply({'error': 'a genre is needed'}, 400)
+        bpm = max(40, min(220, int(float(data.get('bpm') or 120))))
+        minutes = max(0.5, min(8.0, float(data.get('minutes') or 3)))
+        spec = {'genre': genre, 'bpm': bpm, 'key': str(data.get('key') or 'your choice')[:30],
+                'theme': str(data.get('theme') or 'none given')[:400], 'bars': int(round(minutes * bpm / 4 / 4)) * 4}
+        base = re.sub(r'[^a-z0-9]+', '-', genre.lower()).strip('-')[:28] or 'tune'
+        with LOCK:
+            n = 1
+            while (SESS / f'{base}-{n}').exists():
+                n += 1
+            piece = f'{base}-{n}'
+            d = SESS / piece
+            d.mkdir(parents=True)
+            (d / 'work.js').write_text('')
+            save(d, {'head': 0, 'versions': [], 'spec': spec})
+            BUSY.add(piece)
+            req = {'id': 1, 'text': f"new tune: {genre}, {bpm} bpm, {spec['key']}, {spec['bars']} bars. {spec['theme']}",
+                   'section': '', 'status': 'working', 'reply': '', 'time': time.time(), 'driver': str(data.get('driver') or 'claude')}
+            REQS[piece] = [req]
+            threading.Thread(target=work_on, args=(piece, req, {}, spec), daemon=True).start()
+            return self.reply(self.state(piece))
+
+    def allowed(self):
+        """Only this machine's own page and tools may talk to the server: a web page elsewhere in the browser sends a
+        different Origin, and a name pointed at 127.0.0.1 (DNS rebinding) sends a different Host."""
+        hosts = {f'127.0.0.1:{PORT}', f'localhost:{PORT}'}
+        origin = self.headers.get('Origin')
+        if self.headers.get('Host') in hosts and (origin is None or origin in {'http://' + h for h in hosts}):
+            return True
+        self.reply({'error': 'requests are accepted from this machine\'s own page only'}, 403)
+        return False
+
+    def do_GET(self):
+        if not self.allowed():
+            return
+        u = urlparse(self.path)
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        try:
+            if u.path == '/api/state':
+                with LOCK:
+                    return self.reply(self.state(q.get('piece') or CURRENT['piece']))
+            if u.path == '/api/drivers':
+                return self.reply({'drivers': ['claude'] + ['local:' + m for m in local_models()]})
+            if u.path == '/api/code':
+                with LOCK:
+                    d = folder(q['piece'])
+                    return self.reply(code_of(d, int(q.get('v') or load(d)['head'])), kind='text/plain; charset=utf-8')
+        except (KeyError, ValueError, FileNotFoundError) as e:
+            return self.reply({'error': f'not found: {e}'}, 404)
+        if u.path.startswith('/api/'):
+            return self.reply({'error': 'unknown'}, 404)
+        return super().do_GET()
+
+    def export(self, u):
+        """Take a rendered WAV from the page and encode it with ffmpeg into exports/."""
+        q = {k: v[0] for k, v in parse_qs(u.query).items()}
+        fmt = q.get('fmt', 'flac')
+        codec = {'flac': ['-c:a', 'flac'], 'mp3': ['-c:a', 'libmp3lame', '-q:a', '0'], 'ogg': ['-c:a', 'libvorbis', '-q:a', '7'],
+                 'wav': ['-c:a', 'pcm_s16le']}.get(fmt)
+        size = int(self.headers.get('Content-Length') or 0)
+        if not codec or not 44 < size < 600_000_000:
+            return self.reply({'error': 'unknown format or empty audio'}, 400)
+        with LOCK:
+            d = folder(q['piece'])
+            meta = load(d)
+        v = int(q['v'])
+        ver = next(x for x in meta['versions'] if x['id'] == v)
+        out_dir = ROOT / 'exports'
+        out_dir.mkdir(exist_ok=True)
+        out = out_dir / f"{q['piece']}-v{v}.{fmt}"
+        f = tempfile.NamedTemporaryFile(suffix='.wav', dir=out_dir, delete=False)
+        try:
+            left = size
+            while left:
+                chunk = self.rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                f.write(chunk); left -= len(chunk)
+            f.close()
+            # the page renders quietly to avoid clipping; measure the peak and bring it up to 1 dB below full scale
+            m = subprocess.run(['ffmpeg', '-v', 'info', '-i', f.name, '-af', 'volumedetect', '-f', 'null', '-'],
+                               capture_output=True, text=True, timeout=600)
+            peak = float((re.findall(r'max_volume: (-?[\d.]+) dB', m.stderr) or ['0'])[-1])
+            r = subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', f.name, '-af', f'volume={-1.0 - peak:.2f}dB', *codec,
+                                '-metadata', f"title={q['piece']} v{v}",
+                                '-metadata', f"comment=Strudel piece {q['piece']}, version {v}: {ver.get('prompt', '')}"[:400],
+                                str(out)], capture_output=True, text=True, timeout=600)
+        finally:
+            f.close()
+            os.unlink(f.name)
+        if r.returncode:
+            return self.reply({'error': 'ffmpeg failed: ' + r.stderr[-300:]}, 500)
+        return self.reply({'url': f'/exports/{out.name}', 'path': str(out), 'bytes': out.stat().st_size, 'rendered_peak_db': peak})
+
+    def do_POST(self):
+        if not self.allowed():
+            return
+        u = urlparse(self.path)
+        try:
+            if u.path == '/api/export':
+                return self.export(u)
+            data = json.loads(self.rfile.read(int(self.headers.get('Content-Length') or 0)) or b'{}')
+            if not isinstance(data, dict):
+                return self.reply({'error': 'bad request: a JSON object is expected'}, 400)
+            if not isinstance(data.get('now'), dict):
+                data['now'] = {}
+            if u.path == '/api/push':              # nothing gets into the history unless it evaluates and plays
+                problem = check_code(str(data.get('code') or ''))
+                if problem:
+                    return self.reply({'error': 'refused: ' + problem}, 400)
+            if u.path == '/api/new':
+                return self.new_tune(data)
+            if u.path == '/api/packs':             # add a sample pack, or remove one
+                if data.get('remove'):
+                    with LOCK:
+                        save_packs([p for p in load_packs() if p['ref'] != data['remove']])
+                    return self.reply({'message': 'removed', 'packs': load_packs()})
+                try:
+                    entry, msg = install_pack(data.get('ref') or '')
+                except ValueError as e:
+                    return self.reply({'error': str(e), 'packs': load_packs()}, 400)
+                return self.reply({'message': msg, 'sounds': list(entry['sounds']), 'packs': load_packs()})
+            piece = data.get('piece') or CURRENT['piece']
+            with LOCK:
+                d = folder(piece)
+                meta = load(d)
+                if u.path == '/api/now':            # the page reports where it is; the reply is the current state
+                    NOW[piece] = {**data.get('now', {}), 'seen': time.time()}
+                    CURRENT['piece'] = piece
+                elif u.path == '/api/prompt':
+                    text = (data.get('text') or '').strip()[:1000]
+                    if not text:
+                        return self.reply({'error': 'empty request'}, 400)
+                    if piece in BUSY:
+                        return self.reply({'error': 'still working on the previous request', **self.state(piece)}, 409)
+                    BUSY.add(piece)
+                    req = {'id': len(REQS.get(piece, [])) + 1, 'text': text, 'section': (data.get('now') or {}).get('section') or '',
+                           'status': 'working', 'reply': '', 'time': time.time(), 'driver': str(data.get('driver') or 'claude')}
+                    REQS.setdefault(piece, []).append(req)
+                    threading.Thread(target=work_on, args=(piece, req, data.get('now') or {}), daemon=True).start()
+                elif u.path == '/api/push':
+                    push_version(d, data['code'], data.get('prompt', ''), data.get('section', ''))
+                elif u.path == '/api/head':
+                    if piece in BUSY:               # a request is being worked on from the playing version
+                        return self.reply({'error': 'wait for the request in progress to finish', **self.state(piece)}, 409)
+                    if 'v' in data:
+                        target = int(data['v'])
+                    elif data.get('step', 0) < 0:   # undo: back to the version this one was made from
+                        target = next(x['parent'] for x in meta['versions'] if x['id'] == meta['head'])
+                    else:                           # redo: the newest version made from this one
+                        kids = [x['id'] for x in meta['versions'] if x['parent'] == meta['head']]
+                        target = max(kids) if kids else 0
+                    if not target:
+                        return self.reply({'error': 'nothing to step to', **self.state(piece)}, 409)
+                    move_head(d, meta, target)
+                else:
+                    return self.reply({'error': 'unknown'}, 404)
+                return self.reply(self.state(piece))
+        except (KeyError, ValueError, StopIteration, TypeError, AttributeError, OverflowError) as e:
+            return self.reply({'error': f'bad request: {e}'}, 400)
+        except (OSError, subprocess.TimeoutExpired) as e:      # ffmpeg or node missing or stuck, a dropped upload
+            return self.reply({'error': f'{type(e).__name__}: {e}'[:300]}, 500)
+
+
+if __name__ == '__main__':
+    print(f'http://127.0.0.1:{PORT}/player.html', flush=True)
+    ThreadingHTTPServer(('127.0.0.1', PORT), Handler).serve_forever()

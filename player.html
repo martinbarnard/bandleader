@@ -1,0 +1,583 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Bandleader</title>
+<style>
+  :root { --label: 190px; }
+  body { font: 15px/1.4 system-ui, sans-serif; margin: 1.2rem; background: #16181c; color: #e6e6e6; }
+  button, select { font: inherit; padding: .35rem .7rem; background: #2a2e36; color: inherit; border: 1px solid #454b57; border-radius: 4px; cursor: pointer; }
+  button.on { background: #3d6fd6; border-color: #3d6fd6; }
+  button:disabled { opacity: .4; cursor: default; }
+  #now { font-size: 1.6rem; margin: .8rem 0 .3rem; font-variant-numeric: tabular-nums; }
+  #now b { color: #ffcf5c; }
+  .lane { margin-left: var(--label); }
+  #bar { width: 100%; margin: 0; }
+  #sections { display: flex; margin: .3rem 0 .2rem var(--label); }
+  #sections button { flex-grow: 1; min-width: 0; padding: .3rem .1rem; border-radius: 0; overflow: hidden; white-space: nowrap; font-size: 12px; }
+  #grid { position: relative; user-select: none; margin-bottom: .4rem; }
+  #grid .row { display: flex; align-items: stretch; height: 20px; margin-bottom: 2px; }
+  #grid .label { width: var(--label); flex: none; display: flex; align-items: center; gap: .25rem; font-size: 12.5px; white-space: nowrap; overflow: hidden; }
+  #grid .label .name { cursor: pointer; overflow: hidden; text-overflow: ellipsis; flex: 1; }
+  #grid .label .name:hover { color: #ffcf5c; }
+  #grid .label button { padding: 0 .3rem; font-size: 11px; line-height: 16px; }
+  #grid .label button.on { background: #b45309; border-color: #b45309; }
+  #grid .row.off .cells { opacity: .3; }
+  #grid .cells { flex: 1; display: flex; background: #0f1114; }
+  #grid .c { flex: 1; min-width: 0; cursor: pointer; border-left: 1px solid transparent; }
+  #grid .c.s { border-left-color: #454b57; }
+  #grid .c.sel { outline: 2px solid #4ade80; outline-offset: -2px; background-color: #1f5133 !important; }
+  #grid .c:hover { filter: brightness(1.6); }
+  #playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #ffcf5c; pointer-events: none; }
+  .cols { display: flex; gap: 2rem; flex-wrap: wrap; align-items: flex-start; }
+  table { border-collapse: collapse; margin: .6rem 0; }
+  td, th { padding: .1rem .8rem .1rem 0; text-align: left; font-variant-numeric: tabular-nums; vertical-align: top; }
+  th { color: #9aa3b2; font-weight: normal; }
+  #sounding { table-layout: fixed; width: 640px; }
+  #sounding th { white-space: nowrap; }
+  #sounding td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 1.4em; }
+  #sounding tr.idle td { color: #555c69; }
+  #versions tr.head td { color: #ffcf5c; }
+  #versions tr { cursor: pointer; }
+  #versions tr:hover td { background: #22262d; }
+  pre { background: #0f1114; padding: .6rem; overflow: auto; max-height: 45vh; font-size: 12.5px; }
+  pre span.n { color: #6b7280; user-select: none; }
+  pre span.hit { background: #4a3d12; }
+  pre span.chg { box-shadow: inset 3px 0 0 #4ade80; background: #12301d; }
+  pre span.chg.hit { background: #3d4a12; }
+  #err { color: #ff7b7b; white-space: pre-wrap; }
+  .dim { color: #9aa3b2; }
+  #ask { display: flex; gap: .5rem; margin: .6rem 0 .3rem; }
+  #ask input { flex: 1; font: inherit; padding: .45rem .6rem; background: #0f1114; color: inherit; border: 1px solid #454b57; border-radius: 4px; }
+  #requests div { margin: .25rem 0; }
+  #requests .working, #exported .working { color: #ffcf5c; }
+  #newform { display: none; gap: .5rem; flex-wrap: wrap; margin: .6rem 0; padding: .6rem; background: #1d2026; border-radius: 4px; }
+  #newform.open { display: flex; }
+  #newform input { font: inherit; padding: .35rem .5rem; background: #0f1114; color: inherit; border: 1px solid #454b57; border-radius: 4px; }
+  #about { margin: .4rem 0 .2rem; min-height: 1.4em; }
+  #packs { margin: .5rem 0; font-size: 13px; }
+  #about button { padding: 0 .4rem; font-size: 12px; }
+  h3 { font-size: 13px; font-weight: normal; color: #9aa3b2; margin: .8rem 0 0; text-transform: uppercase; letter-spacing: .05em; }
+</style>
+</head>
+<body>
+<div>
+  <select id="file"></select>
+  <button id="new">New tune</button>
+  <button id="play" title="play or pause (space bar)" style="min-width:4.2rem">Play</button>
+  <button id="stop">Stop</button>
+  <label><input type="checkbox" id="loop"> loop this section</label>
+  <select id="fmt" title="export format"><option>flac</option><option>mp3</option><option>ogg</option><option>wav</option></select>
+  <button id="export">Export audio</button>
+  <span id="exported"></span>
+  <span class="dim" id="status">loading…</span>
+</div>
+<form id="newform">
+  <input id="n_genre" placeholder="genre, e.g. dub techno" size="22" required>
+  <input id="n_bpm" type="number" min="40" max="220" placeholder="bpm" style="width:5rem" required>
+  <input id="n_key" placeholder="key, e.g. F minor" size="12">
+  <input id="n_minutes" type="number" min="0.5" max="8" step="0.5" value="3" style="width:4.5rem" title="length in minutes">
+  <input id="n_theme" placeholder="theme or mood, in words" style="flex:1; min-width:16rem">
+  <button>Compose</button>
+</form>
+<div id="now">–</div>
+<div class="lane"><input id="bar" type="range" min="1" max="96" value="1" step="1"></div>
+<div id="sections"></div>
+<div id="grid"></div>
+<div id="about"></div>
+<form id="ask">
+  <input id="prompt" autocomplete="off" placeholder="Say what to change, in your own words: &quot;needs a different drum, more 80s, across the song&quot;">
+  <select id="driver" title="which model makes the change"><option value="claude">Claude (cloud)</option></select>
+  <button id="send">Send</button>
+</form>
+<div id="requests"></div>
+<div id="packs"><span class="dim">Sample packs:</span> <span id="packlist"></span>
+  <input id="packref" autocomplete="off" placeholder="github:user/repo" style="width:16rem"> <button id="packadd">Add pack</button>
+  <span id="packmsg" class="dim"></span></div>
+<div id="err"></div>
+<div class="cols">
+  <div>
+    <h3>Sounding now</h3>
+    <table id="sounding"></table>
+  </div>
+  <div>
+    <h3>Versions <button id="undo">Undo</button> <button id="redo">Redo</button></h3>
+    <table id="versions"></table>
+  </div>
+</div>
+<h3 id="codehead">Code</h3>
+<pre id="code"></pre>
+
+<script type="module">
+import { initStrudel, samples, getAudioContext } from './node_modules/@strudel/web/dist/index.mjs';
+
+const $ = (id) => document.getElementById(id);
+const DS = 'https://raw.githubusercontent.com/felixroos/dough-samples/main';
+const LABELS = { 'dh-A': 'dh-A: deep house, brief only', 'dh-B': 'dh-B: deep house, with pack',
+  'ir-A': 'ir-A: industrial rock, brief only', 'ir-B': 'ir-B: industrial rock, with pack' };
+let repl, piece = 'dh-A', code = '', sections = [], total = 1, bpm = 120;
+let version = 0;           // the version of the piece this page has loaded
+let startBar = 0;          // bars skipped at the start of playback (0 = from the top)
+let focus = null;          // name of the section being looked at
+let playing = false;
+let live = null;           // the piece as written, before looping or the start offset is applied
+let lastPos = 0;
+let parts = [];            // rows of the timeline: { key, sounds:Set, lines:Set, bars:[count per bar] }
+const muted = new Set();   // part keys that are silenced
+const marks = new Map();   // timeline selection: part key -> Set of bar indexes (0-based)
+let soundingHtml = '';
+
+const looped = () => $('loop').checked && sections.find((s) => s.name === focus);
+
+const ready = initStrudel({
+  // Strudel 1.4's web bundle closes the audio context it creates for itself during setup, so hand it one
+  audioContext: new AudioContext(),
+  miniAllStrings: false,
+  // the default kit for bare names, then Strudel's standard sets: 71 drum machines, piano, sampled instruments
+  prebake: () => Promise.all([samples('github:tidalcycles/uzu-drumkit'), samples(`${DS}/tidal-drum-machines.json`),
+    samples(`${DS}/piano.json`), samples(`${DS}/vcsl.json`), samples(`${DS}/mridangam.json`)]),
+  // every evaluation passes through here: drop muted parts, then either repeat one section or start at a bar
+  editPattern: (pat) => {
+    live = pat;
+    const heard = pat.filterHaps((h) => !muted.has(partOf(h)));
+    const sec = looped();
+    return sec ? heard.ribbon(sec.from, sec.bars) : heard.early(startBar);
+  },
+  onEvalError: (e) => { $('err').textContent = String(e); },
+}).then((r) => { repl = r; $('status').textContent = 'ready'; });
+
+const soundOf = (h) => (h.value && typeof h.value === 'object' && h.value.s) || '?';
+const esc = (t) => String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+
+// ---- mapping events back to the code: which line, and which named part ----
+let starts = [0], codeLines = [], constAt = [];
+function lineOf(loc) {
+  if (loc == null) return null;
+  if (typeof loc === 'object') return loc.line ?? null;
+  let lo = 0, hi = starts.length - 1;
+  while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (starts[mid] <= loc) lo = mid; else hi = mid - 1; }
+  return lo + 1;
+}
+const linesOf = (h) => [...new Set((h.context?.locations ?? []).map((l) => lineOf(l.start)).filter(Boolean))].sort((a, b) => a - b);
+const partCache = new Map();
+// A part is the named constant that chooses the sound: `const rhodes = ... .s("triangle")` makes a part "rhodes".
+// Sounds written straight into a section have no name of their own and are grouped under the sound's name.
+function partOf(h) {
+  const locs = h.context?.locations ?? [];
+  const id = soundOf(h) + '|' + locs.map((l) => (typeof l.start === 'object' ? l.start.line + ':' + l.start.column : l.start)).join(',');
+  let key = partCache.get(id);
+  if (key === undefined) {
+    const sound = soundOf(h);
+    const line = linesOf(h).find((n) => /\b(s|sound)\(/.test(codeLines[n - 1] || ''));
+    const name = line ? constAt[line - 1] : null;
+    key = name && !sections.some((s) => s.name === name) ? name : sound;
+    partCache.set(id, key);
+  }
+  return key;
+}
+
+async function api(path, data) {
+  const r = await fetch(path, data ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) } : undefined);
+  return r.json();
+}
+
+// take in a version of the code: redraw sections and the listing, marking lines that differ from before
+function setCode(text, v, firstLoad) {
+  const before = new Set(firstLoad ? [] : code.split('\n'));
+  code = text; version = v;
+  codeLines = code.split('\n');
+  starts = [0]; constAt = []; partCache.clear();
+  let current = null;
+  codeLines.forEach((l, i) => {
+    starts.push(starts[i] + l.length + 1);
+    const m = l.match(/^(?:const|let|var)\s+([A-Za-z_]\w*)/);
+    if (m) current = m[1]; else if (/^\S/.test(l) && !/^[)\].]/.test(l)) current = null;
+    constAt.push(current);
+  });
+  bpm = Number((code.match(/setcpm\(\s*([\d.]+)\s*\/\s*4\s*\)/) || [])[1]) || 120;
+  const tail = code.slice(code.lastIndexOf('arrange('));
+  sections = []; let at = 0;
+  for (const m of tail.matchAll(/\[\s*(\d+)\s*,\s*([A-Za-z_]\w*)\s*\]/g)) {
+    sections.push({ name: m[2], from: at, bars: Number(m[1]) }); at += Number(m[1]);
+  }
+  total = at || 1;
+  $('bar').max = total;
+  $('sections').innerHTML = '';
+  for (const s of sections) {
+    const b = document.createElement('button');
+    b.textContent = s.name; b.title = `${s.name}: bars ${s.from + 1} to ${s.from + s.bars}`;
+    b.style.flexBasis = (100 * s.bars / total) + '%';
+    b.onclick = () => seek(s.from);
+    s.button = b; $('sections').append(b);
+  }
+  let changed = 0, first = 0;
+  $('code').innerHTML = codeLines.map((l, i) => {
+    const isNew = !firstLoad && l.trim() && !before.has(l);
+    if (isNew) { changed++; first ||= i + 1; }
+    return `<span id="L${i + 1}"${isNew ? ' class="chg"' : ''}><span class="n">${String(i + 1).padStart(3)}  </span>${esc(l)}</span>`;
+  }).join('\n');
+  const now = new Set(codeLines);
+  const gone = firstLoad ? 0 : [...before].filter((l) => l.trim() && !now.has(l)).length;
+  $('codehead').textContent = `Code, version ${v}` + (firstLoad ? '' : `: ${changed} line${changed === 1 ? '' : 's'} new or changed (green), ${gone} removed`);
+  if (first) document.getElementById('L' + first).scrollIntoView({ block: 'nearest' });
+}
+
+// ---- the timeline: one row per part, one cell per bar ----
+function buildGrid() {
+  const rows = new Map();
+  if (live) {
+    for (const h of live.queryArc(0, total)) {
+      if (!h.whole || !h.hasOnset() || typeof h.value !== 'object') continue;
+      const key = partOf(h), bar = Math.floor(h.whole.begin.valueOf() + 1e-9);
+      if (!rows.has(key)) rows.set(key, { key, sounds: new Set(), lines: new Set(), bars: new Array(total).fill(0) });
+      const r = rows.get(key);
+      r.sounds.add(soundOf(h) + (h.value.bank ? ' ' + h.value.bank : ''));
+      for (const n of linesOf(h)) r.lines.add(n);
+      if (bar < total) r.bars[bar]++;
+      if (h.value.note != null) r.pitched = true;
+    }
+  }
+  parts = [...rows.values()].sort((a, b) => Math.min(...a.lines) - Math.min(...b.lines));
+  for (const k of [...marks.keys()]) if (!rows.has(k)) marks.delete(k);
+  for (const k of [...muted]) if (!rows.has(k)) muted.delete(k);
+  const starts = new Set(sections.map((s) => s.from));
+  $('grid').innerHTML = parts.map((p) => {
+    const max = Math.max(1, ...p.bars);
+    const sounds = [...p.sounds].join(', ');
+    return `<div class="row${muted.has(p.key) ? ' off' : ''}" data-k="${esc(p.key)}"><div class="label">`
+      + `<button class="m${muted.has(p.key) ? ' on' : ''}" title="mute">M</button><button class="so" title="solo">S</button>`
+      + `<span class="name" title="${esc(sounds)}, code lines ${[...p.lines].join(', ')}. Click to mark the whole part.">${esc(p.key)}`
+      + (sounds !== p.key ? ` <span class="dim">${esc(sounds)}</span>` : '') + '</span></div><div class="cells">'
+      + p.bars.map((n, b) => `<div class="c${starts.has(b) ? ' s' : ''}${marks.get(p.key)?.has(b) ? ' sel' : ''}" data-b="${b}"`
+        + (n ? ` style="background-color: rgba(96,165,250,${(0.25 + 0.75 * n / max).toFixed(2)})"` : '') + '></div>').join('')
+      + '</div></div>';
+  }).join('') + '<div id="playhead"></div>';
+  drawAbout();
+}
+
+const barRanges = (bars) => {
+  const out = []; let run = [];
+  for (const b of [...bars].sort((a, c) => a - c).concat([NaN])) {
+    if (run.length && b === run[run.length - 1] + 1) run.push(b);
+    else { if (run.length) out.push(run.length === 1 ? `${run[0] + 1}` : `${run[0] + 1}–${run[run.length - 1] + 1}`); run = [b]; }
+  }
+  return out.join(', ');
+};
+const whereOf = (bars) => sections.filter((s) => [...bars].some((b) => b >= s.from && b < s.from + s.bars)).map((s) => s.name).join(', ');
+const targets = () => [...marks].filter(([, bars]) => bars.size).map(([key, bars]) => {
+  const p = parts.find((x) => x.key === key);
+  return { part: key, sounds: [...(p?.sounds ?? [])], lines: [...(p?.lines ?? [])], bars: [...bars].map((b) => b + 1).sort((a, b) => a - b), where: whereOf(bars) };
+});
+function drawAbout() {
+  const t = targets();
+  $('about').innerHTML = t.length
+    ? '<span class="dim">Marked:</span> ' + t.map((m) => `<b>${esc(m.part)}</b> bars ${barRanges(marks.get(m.part))} <span class="dim">(${esc(m.where)})</span>`).join('; ')
+      + ' <button id="clearsel">clear</button>'
+    : '<span class="dim">Mark cells on the timeline to point at something (click, drag, or click a part name for the whole part; double-click for the whole section), then say what you want.</span>';
+  const c = document.getElementById('clearsel');
+  if (c) c.onclick = () => { marks.clear(); paintMarks(); };
+}
+function paintMarks() {
+  for (const row of $('grid').querySelectorAll('.row')) {
+    const set = marks.get(row.dataset.k);
+    for (const c of row.querySelectorAll('.c')) c.classList.toggle('sel', !!set?.has(Number(c.dataset.b)));
+  }
+  drawAbout();
+}
+function mark(key, bar, on) {
+  if (!marks.has(key)) marks.set(key, new Set());
+  on ? marks.get(key).add(bar) : marks.get(key).delete(bar);
+}
+let drag = null;   // { on } while the mouse is held on the timeline
+$('grid').addEventListener('mousedown', (e) => {
+  const row = e.target.closest('.row'); if (!row) return;
+  const key = row.dataset.k;
+  if (e.target.classList.contains('m')) {
+    muted.has(key) ? muted.delete(key) : muted.add(key);
+  } else if (e.target.classList.contains('so')) {
+    const others = parts.map((p) => p.key).filter((k) => k !== key);
+    const soloed = others.every((k) => muted.has(k)) && !muted.has(key);
+    muted.clear();
+    if (!soloed) for (const k of others) muted.add(k);
+  } else if (e.target.closest('.name')) {
+    const p = parts.find((x) => x.key === key);
+    const all = marks.get(key)?.size === total;
+    marks.set(key, new Set(all ? [] : p.bars.map((_, b) => b)));
+    return paintMarks();
+  } else if (e.target.classList.contains('c')) {
+    const bar = Number(e.target.dataset.b);
+    drag = { on: !marks.get(key)?.has(bar) };
+    mark(key, bar, drag.on);
+    e.preventDefault();
+    return paintMarks();
+  } else return;
+  for (const r of $('grid').querySelectorAll('.row')) {
+    r.classList.toggle('off', muted.has(r.dataset.k));
+    r.querySelector('.m').classList.toggle('on', muted.has(r.dataset.k));
+  }
+});
+$('grid').addEventListener('mouseover', (e) => {
+  if (!drag || !e.target.classList.contains('c')) return;
+  mark(e.target.closest('.row').dataset.k, Number(e.target.dataset.b), drag.on);
+  paintMarks();
+});
+window.addEventListener('mouseup', () => { drag = null; });
+$('grid').addEventListener('dblclick', (e) => {
+  if (!e.target.classList.contains('c')) return;
+  const key = e.target.closest('.row').dataset.k, bar = Number(e.target.dataset.b);
+  const sec = sections.find((s) => bar >= s.from && bar < s.from + s.bars); if (!sec) return;
+  for (let b = sec.from; b < sec.from + sec.bars; b++) mark(key, b, true);
+  paintMarks();
+});
+
+function drawVersions(st) {
+  const kids = st.versions.some((v) => v.parent === st.head);
+  const head = st.versions.find((v) => v.id === st.head);
+  $('play').disabled = !st.head;
+  $('undo').disabled = !head || !head.parent;
+  $('redo').disabled = !kids;
+  $('versions').innerHTML = [...st.versions].reverse().map((v) =>
+    `<tr data-v="${v.id}" class="${v.id === st.head ? 'head' : ''}"><td>${v.id === st.head ? '▶' : ''} ${v.id}</td>`
+    + `<td>${esc(v.prompt || '')}</td><td class="dim">${esc(v.section || 'whole piece')}</td></tr>`).join('');
+  for (const tr of $('versions').querySelectorAll('tr')) {
+    tr.onclick = () => api('/api/head', { piece, v: Number(tr.dataset.v) }).then(sync);
+  }
+}
+function drawRequests(st) {
+  $('send').disabled = !!st.busy;
+  $('requests').innerHTML = [...(st.requests || [])].reverse().map((r) =>
+    `<div><b>${esc(r.text)}</b> <span class="dim">(${esc(r.section || 'whole piece')}, ${esc((r.driver || 'claude').replace('local:', ''))})</span> `
+    + (r.status === 'working' ? `<span class="working">working… ${Math.round(Date.now() / 1000 - r.time)} s ${esc(r.reply || '')}</span>`
+      : `<span class="dim">${esc(r.status)}${r.version ? ', version ' + r.version : ''}, ${r.seconds} s</span><br>${esc(r.reply)}`)
+    + '</div>').join('');
+}
+
+// bring the page in line with the server: if the playing version changed, load it and swap it in without stopping
+// sample packs the listener added: load each one once, before any code that uses it is evaluated
+const loadedPacks = new Set();
+async function loadPacks(packs) {
+  if (!packs) return;
+  for (const p of packs) {
+    if (loadedPacks.has(p.load)) continue;
+    loadedPacks.add(p.load);
+    await ready;
+    try { await samples(new URL(p.load, location.href).href); }
+    catch (e) { $('packmsg').textContent = 'could not load ' + p.ref + ': ' + (e.message || e); }
+  }
+  const html = packs.map((p) => `<span title="${esc(Object.keys(p.sounds).join(' '))}">${esc(p.ref)} `
+    + `<span class="dim">(${Object.keys(p.sounds).length} sounds)</span></span>`).join(', ') || '<span class="dim">none</span>';
+  if ($('packlist').innerHTML !== html) $('packlist').innerHTML = html;
+}
+$('packadd').onclick = async () => {
+  const ref = $('packref').value.trim();
+  if (!ref) return;
+  $('packmsg').textContent = 'installing…';
+  const r = await (await fetch('/api/packs', { method: 'POST', body: JSON.stringify({ ref }) })).json();
+  $('packmsg').textContent = r.error ? 'not installed: ' + r.error : r.message + '. Sounds: ' + (r.sounds || []).slice(0, 12).join(', ');
+  if (!r.error) $('packref').value = '';
+  await loadPacks(r.packs);
+};
+
+async function sync(st) {
+  if (!st || !st.versions || st.piece !== piece) return;
+  if (st.pieces && st.pieces.join() !== [...$('file').options].map((o) => o.value).join()) {
+    $('file').innerHTML = st.pieces.map((n) => `<option value="${esc(n)}">${esc(LABELS[n] || n)}</option>`).join('');
+  }
+  $('file').value = piece;
+  drawVersions(st);
+  drawRequests(st);
+  await loadPacks(st.packs);
+  if (st.head !== version) {
+    const text = await (await fetch(`/api/code?piece=${piece}&v=${st.head}`)).text();
+    const first = version === 0;
+    setCode(text, st.head, first);
+    await ready;
+    $('err').textContent = '';
+    await repl.evaluate(code, playing);     // when stopped this only builds the pattern, so the timeline can be drawn
+    buildGrid();
+    if (!playing) show(first ? 0 : lastPos);
+  }
+}
+
+async function load(name) {
+  await stop();
+  piece = name; version = 0; startBar = 0; focus = null; lastPos = 0; muted.clear(); marks.clear();
+  live = null; code = ''; codeLines = []; sections = []; total = 1; soundingHtml = ''; parts = [];
+  $('code').innerHTML = ''; $('sections').innerHTML = ''; $('sounding').innerHTML = ''; $('grid').innerHTML = '';
+  $('codehead').textContent = 'Code'; drawAbout();
+  await sync(await api('/api/state?piece=' + piece));
+  show(0);
+}
+
+async function play() {
+  await ready;
+  if (!code) return;
+  $('err').textContent = '';
+  await repl.evaluate(code);   // evaluate also starts the scheduler
+  playing = true;
+  $('play').classList.add('on');
+  $('play').textContent = 'Pause';
+}
+async function halt() {
+  if (repl) repl.stop();
+  playing = false;
+  $('play').classList.remove('on');
+  $('play').textContent = 'Play';
+}
+// pause keeps the place (to the start of the bar that was playing); stop goes back to the start of the piece,
+// or of the section when looping
+async function pause() {
+  const at = Math.floor(lastPos);
+  await halt();
+  startBar = Math.max(0, Math.min(total - 1, at));
+  show(startBar);
+}
+async function stop() {
+  await halt();
+  startBar = looped() ? looped().from : 0;
+  focus = sections.find((x) => startBar >= x.from && startBar < x.from + x.bars)?.name ?? null;
+  show(startBar);
+}
+const toggle = () => (playing ? pause() : play());
+async function seek(bar0) {
+  startBar = Math.max(0, Math.min(total - 1, Math.floor(bar0)));
+  focus = sections.find((s) => startBar >= s.from && startBar < s.from + s.bars)?.name ?? null;
+  if (looped()) startBar = looped().from;
+  if (playing) { repl.stop(); await play(); } else show(startBar);
+}
+
+const fmt = (sec) => `${Math.floor(sec / 60)}:${String(Math.floor(sec % 60)).padStart(2, '0')}`;
+let shownLines = [];
+function show(pos) {
+  lastPos = pos;
+  const bar0 = Math.floor(pos);
+  const beat = Math.floor((pos - bar0) * 4) + 1;
+  const sec = sections.find((s) => bar0 >= s.from && bar0 < s.from + s.bars);
+  if (sec && !looped()) focus = sec.name;
+  for (const s of sections) s.button.classList.toggle('on', s === sec);
+  $('now').innerHTML = `${fmt(pos * 240 / bpm)} &nbsp; bar <b>${bar0 + 1}</b>.${beat} of ${total} &nbsp; `
+    + (sec ? `<b>${sec.name}</b> <span class="dim">(bar ${bar0 - sec.from + 1} of ${sec.bars}${looped() ? ', looping' : ''})</span>` : '');
+  if (!dragging) $('bar').value = bar0 + 1;
+  const head = document.getElementById('playhead');
+  if (head) head.style.left = `calc(var(--label) + (100% - var(--label)) * ${pos / total})`;
+  // what is sounding right now, by part, with the code lines it comes from
+  let rows = '', lines = [];
+  if (live) {
+    const by = new Map();
+    for (const h of live.queryArc(pos, pos + 0.01)) {
+      if (!h.whole || typeof h.value !== 'object' || h.value.note == null) continue;
+      const key = partOf(h) + ' @ ' + linesOf(h).join(', ');
+      if (!by.has(key)) by.set(key, { part: partOf(h), s: soundOf(h), lines: linesOf(h), notes: new Set() });
+      by.get(key).notes.add(h.value.note);
+    }
+    // one fixed row per part that ever plays notes, in timeline order, so the table never moves
+    const now = new Map();
+    for (const v of by.values()) {
+      if (!now.has(v.part)) now.set(v.part, { notes: new Set(), lines: new Set() });
+      for (const n of v.notes) now.get(v.part).notes.add(n);
+      for (const n of v.lines) now.get(v.part).lines.add(n);
+    }
+    rows = '<tr><th style="width:150px">part</th><th style="width:130px">sound</th><th style="width:240px">notes</th><th>code lines</th></tr>'
+      + parts.filter((p) => p.pitched).map((p) => {
+        const v = now.get(p.key);
+        return `<tr class="${v ? '' : 'idle'}"><td>${esc(p.key)}${muted.has(p.key) ? ' (muted)' : ''}</td><td>${esc([...p.sounds].join(', '))}</td>`
+          + `<td>${v ? esc([...v.notes].join(' ')) : '·'}</td><td>${v ? [...v.lines].join(', ') : ''}</td></tr>`;
+      }).join('');
+    lines = [...now.values()].flatMap((v) => [...v.lines]);
+  }
+  if (rows !== soundingHtml) { $('sounding').innerHTML = rows; soundingHtml = rows; }
+  for (const n of shownLines) document.getElementById('L' + n)?.classList.remove('hit');
+  for (const n of lines) document.getElementById('L' + n)?.classList.add('hit');
+  shownLines = lines;
+}
+
+function position() {
+  const t = Math.max(0, repl.scheduler.now());
+  const sec = looped();
+  return sec ? sec.from + (t % sec.bars) : startBar + t;
+}
+const nowState = () => ({ bar: Math.floor(lastPos) + 1, section: focus, loop: !!looped(), playing, muted: [...muted], targets: targets(), version });
+
+let dragging = false;
+$('bar').addEventListener('input', () => { dragging = true; show(Number($('bar').value) - 1); });
+$('bar').addEventListener('change', () => { dragging = false; seek(Number($('bar').value) - 1); });
+$('play').onclick = toggle;
+document.addEventListener('keydown', (e) => {      // space plays and pauses, unless a field or button has the focus
+  if (e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
+  if (e.target.closest && e.target.closest('input, textarea, select, button, [contenteditable]')) return;
+  e.preventDefault();
+  toggle();
+});
+$('stop').onclick = stop;
+$('loop').onchange = () => seek(sections.find((s) => s.name === focus)?.from ?? startBar);
+$('undo').onclick = () => api('/api/head', { piece, step: -1 }).then(sync);
+$('redo').onclick = () => api('/api/head', { piece, step: 1 }).then(sync);
+$('file').onchange = () => load($('file').value);
+$('ask').onsubmit = async (e) => {
+  e.preventDefault();
+  const text = $('prompt').value.trim();
+  if (!text) return;
+  const st = await api('/api/prompt', { piece, text, now: nowState(), driver: $('driver').value });
+  if (st.error) $('err').textContent = st.error; else $('prompt').value = '';
+  sync(st);
+};
+// export: a hidden frame renders the playing version offline, the server encodes it
+let exportFrame = null;
+$('export').onclick = () => {
+  if (!version || exportFrame) return;
+  $('export').disabled = true;
+  $('exported').innerHTML = '<span class="working">preparing…</span>';
+  exportFrame = document.createElement('iframe');
+  exportFrame.style.display = 'none';
+  exportFrame.src = `export.html#piece=${piece}&v=${version}&fmt=${$('fmt').value}`;
+  document.body.append(exportFrame);
+};
+window.addEventListener('message', (e) => {
+  const m = e.data;
+  if (e.origin !== location.origin || !m || !m.exporter) return;
+  if (m.status === 'rendering') $('exported').innerHTML = `<span class="working">rendering ${fmt(m.seconds)} of audio…</span>`;
+  else if (m.status === 'encoding') $('exported').innerHTML = `<span class="working">rendered in ${m.took} s, encoding…</span>`;
+  else {
+    $('exported').innerHTML = m.status === 'done'
+      ? `<a href="${m.url}" download style="color:#4ade80">${esc(m.url.split('/').pop())}</a> <span class="dim">(${(m.bytes / 1e6).toFixed(1)} MB, saved in exports/)</span>`
+      : `<span style="color:#ff7b7b">export failed: ${esc(m.error)}</span>`;
+    exportFrame.remove(); exportFrame = null; $('export').disabled = false;
+  }
+});
+
+$('new').onclick = () => $('newform').classList.toggle('open');
+$('newform').onsubmit = async (e) => {
+  e.preventDefault();
+  const st = await api('/api/new', { genre: $('n_genre').value, bpm: $('n_bpm').value, key: $('n_key').value,
+    minutes: $('n_minutes').value, theme: $('n_theme').value, driver: $('driver').value });
+  if (st.error) { $('err').textContent = st.error; return; }
+  $('newform').classList.remove('open');
+  await load(st.piece);
+};
+
+function tick() {
+  if (playing && repl) {
+    const pos = position();
+    if (pos >= total) stop(); else show(pos);
+  }
+  requestAnimationFrame(tick);
+}
+// once a second: tell the server where the listener is, and pick up any new version
+setInterval(async () => {
+  try {
+    await sync(await api('/api/now', { piece, now: nowState() }));
+    if ($('status').textContent === 'server not reachable') $('status').textContent = 'ready';
+  } catch { $('status').textContent = 'server not reachable'; }
+}, 1000);
+
+drawAbout();
+api('/api/drivers').then((d) => {
+  $('driver').innerHTML = d.drivers.map((x) => `<option value="${esc(x)}">${x === 'claude' ? 'Claude (cloud)' : 'local: ' + esc(x.slice(6))}</option>`).join('');
+});
+load(piece).then(tick);
+window.__player = { get pos() { return playing ? position() : null; }, get version() { return version; },
+  get parts() { return parts.map((p) => p.key); }, get targets() { return targets(); },
+  get audio() { const c = getAudioContext(); return [c.state, c.currentTime]; }, seek, play, stop };
+</script>
+</body>
+</html>

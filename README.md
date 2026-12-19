@@ -30,7 +30,7 @@ machine for one person. Expect rough edges.
 ## Requirements
 
 - Python 3.10 or later (standard library only)
-- Node.js 18 or later
+- Node.js 25 or later (pieces are checked under Node's permission mode, which needs a recent version)
 - ffmpeg, for export
 - A model to make the changes, one or both of:
   - the [Claude Code](https://claude.com/claude-code) command (`claude`), signed in
@@ -56,7 +56,7 @@ The dropdown next to Send lists the available drivers.
 
 | Driver | How it works | Notes |
 |---|---|---|
-| Claude (cloud) | Runs `claude -p` in the project folder, allowed to read files, edit files and run `steer.py`. It is told to edit only the piece, but nothing enforces that | Fastest and most reliable in testing. Uses your Claude account for every request |
+| Claude (cloud) | Runs `claude -p` in the project folder, allowed to read files, edit the one piece being worked on and run `steer.py` | Fastest and most reliable in testing. Uses your Claude account for every request |
 | local: *model* | "Plain mode": sends the rules, the file and the request to LM Studio; the model replies with search-and-replace blocks, which the server applies, checks and pushes, retrying up to three times | No tool use needed, 16k context |
 
 One run each of the same request, on an RTX 4070 Ti (12 GB). This is a first look, not a benchmark:
@@ -125,8 +125,12 @@ Conventions a piece must follow: `setcpm(bpm/4)` first, so one cycle is one 4/4 
 ## Risks, stated plainly
 
 - **Model-written code is run.** Strudel pieces are JavaScript. Every candidate version is evaluated in Node by
-  `dump.mjs` with your user's full permissions, and then in your browser. Nothing sandboxes it. Only use models and
-  prompts you trust, on a machine where that is acceptable.
+  `dump.mjs`, and then in your browser. The Node step runs under Node's permission mode: it can read this folder
+  and nothing else, and cannot write files, start programs or use the network. The browser step is ordinary page
+  JavaScript with access to this server. Only use models and prompts you trust.
+- **Sample packs are other people's files.** Their indexes are fetched by the server (public https addresses only)
+  and their sound names are shown to the model, so a hostile pack could try to steer the model through its names.
+  Names are limited to plain name characters; install packs you have looked at.
 - **No authentication.** The server listens on 127.0.0.1 only and refuses requests that come from other web pages
   (it checks the Host and Origin headers), but any program on the machine can push code to the page or start a
   model run.

@@ -1,0 +1,56 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Strudel export worker</title>
+<!-- Loaded in a hidden frame by player.html. Renders one version of a piece offline and hands the audio to the
+     server, which encodes it. It runs in its own frame because Strudel's renderer closes the audio context it
+     finds, which would kill the player's live sound. -->
+<script type="module">
+import { initStrudel, samples, renderPatternAudio } from './node_modules/@strudel/web/dist/index.mjs';
+
+const q = new URLSearchParams(location.hash.slice(1));
+const piece = q.get('piece'), v = q.get('v'), fmt = q.get('fmt');
+const say = (status, extra = {}) => parent.postMessage({ exporter: true, status, ...extra }, location.origin);
+const DS = 'https://raw.githubusercontent.com/felixroos/dough-samples/main';
+
+try {
+  const code = await (await fetch(`/api/code?piece=${piece}&v=${v}`)).text();
+  const bpm = Number((code.match(/setcpm\(\s*([\d.]+)\s*\/\s*4\s*\)/) || [])[1]) || 120;
+  let bars = 0;
+  for (const m of code.slice(code.lastIndexOf('arrange(')).matchAll(/\[\s*(\d+)\s*,\s*[A-Za-z_]\w*\s*\]/g)) bars += Number(m[1]);
+  let pattern = null;
+  const packs = (await (await fetch('/api/state?piece=' + piece)).json()).packs || [];
+  const repl = await initStrudel({
+    audioContext: new AudioContext(),
+    miniAllStrings: false,
+    prebake: () => Promise.all([samples('github:tidalcycles/uzu-drumkit'), samples(`${DS}/tidal-drum-machines.json`),
+      samples(`${DS}/piano.json`), samples(`${DS}/vcsl.json`), samples(`${DS}/mridangam.json`),
+      ...packs.map((p) => samples(new URL(p.load, location.href).href))]),
+    // render every sound at a third of its level so the sum cannot hit full scale; the server brings the peak back up
+    editPattern: (pat) => {
+      pattern = pat.fmap((v) => (v && typeof v === 'object' ? { ...v, postgain: (v.postgain ?? 1) * 0.3 } : v));
+      return pat;
+    },
+    onEvalError: (e) => { throw e; },
+  });
+  await repl.evaluate(code, false);
+  if (!pattern || !bars) throw new Error('the piece did not evaluate');
+
+  // the renderer ends by "downloading" a WAV through a link; catch that blob instead
+  let wav = null;
+  URL.createObjectURL = (blob) => { wav = blob; return 'blob:caught'; };
+  URL.revokeObjectURL = () => {};
+  HTMLAnchorElement.prototype.click = () => {};
+
+  say('rendering', { seconds: Math.round(bars * 240 / bpm) });
+  const t0 = performance.now();
+  await renderPatternAudio(pattern, bpm / 4 / 60, 0, bars, 48000, 1024, false, 'export');
+  if (!wav) throw new Error('the renderer produced no audio');
+  say('encoding', { took: Math.round((performance.now() - t0) / 1000) });
+  const r = await fetch(`/api/export?piece=${piece}&v=${v}&fmt=${fmt}`, { method: 'POST', body: wav });
+  const out = await r.json();
+  if (out.error) throw new Error(out.error);
+  say('done', out);
+} catch (e) {
+  say('failed', { error: String(e.message || e) });
+}
+</script>
