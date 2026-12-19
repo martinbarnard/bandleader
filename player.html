@@ -57,6 +57,8 @@
   #newform input { font: inherit; padding: .35rem .5rem; background: #0f1114; color: inherit; border: 1px solid #454b57; border-radius: 4px; }
   #about { margin: .4rem 0 .2rem; min-height: 1.4em; }
   #packs { margin: .5rem 0; font-size: 13px; }
+  #packfound div { margin: .2rem 0; }
+  #packfound button { padding: 0 .5rem; font-size: 12px; }
   #about button { padding: 0 .4rem; font-size: 12px; }
   h3 { font-size: 13px; font-weight: normal; color: #9aa3b2; margin: .8rem 0 0; text-transform: uppercase; letter-spacing: .05em; }
 </style>
@@ -96,8 +98,9 @@
 </form>
 <div id="requests"></div>
 <div id="packs"><span class="dim">Sample packs:</span> <span id="packlist"></span>
-  <input id="packref" autocomplete="off" placeholder="github:user/repo" style="width:16rem"> <button id="packadd">Add pack</button>
-  <span id="packmsg" class="dim"></span></div>
+  <input id="packref" autocomplete="off" placeholder="github:user/repo, or words to search for" style="width:20rem"> <button id="packadd">Add pack</button> <button id="packfind" title="look on GitHub for sample packs matching these words">Search GitHub</button>
+  <span id="packmsg" class="dim"></span>
+  <div id="packfound"></div></div>
 <div id="err"></div>
 <div class="cols">
   <div>
@@ -372,6 +375,16 @@ async function loadPacks(packs) {
     + `<span class="dim">(${Object.keys(p.sounds).length} sounds)</span></span>`).join(', ') || '<span class="dim">none</span>';
   if ($('packlist').innerHTML !== html) $('packlist').innerHTML = html;
 }
+$('packfind').onclick = async () => {
+  const q = $('packref').value.trim();
+  if (!q) { $('packmsg').textContent = 'type a word or two to look for, e.g. breaks'; return; }
+  $('packmsg').textContent = 'searching GitHub…'; $('packfound').innerHTML = '';
+  const r = await api('/api/packs/search?q=' + encodeURIComponent(q));
+  $('packmsg').textContent = r.error || (r.results.length ? `${r.results.length} packs with a Strudel index:` : 'nothing found; try a broader word');
+  $('packfound').innerHTML = (r.results || []).map((x) => `<div><button data-ref="${esc(x.ref)}"${x.installed ? ' disabled' : ''}>`
+    + `${x.installed ? 'installed' : 'install'}</button> ${esc(x.ref)} <span class="dim">${esc(x.about)}</span></div>`).join('');
+  for (const b of $('packfound').querySelectorAll('button')) b.onclick = () => { $('packref').value = b.dataset.ref; $('packfound').innerHTML = ''; $('packadd').click(); };
+};
 $('packadd').onclick = async () => {
   const ref = $('packref').value.trim();
   if (!ref) return;

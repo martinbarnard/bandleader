@@ -56,6 +56,11 @@ class Packs(unittest.TestCase):
         text = "add some breaks from here: samples('github:torenuk/breaks') and https://github.com/a/b please"
         self.assertEqual(S.PACK_REF.findall(text), ['github:torenuk/breaks', 'https://github.com/a/b'])
 
+    def test_permission_rule_paths(self):
+        from pathlib import PurePosixPath, PureWindowsPath
+        self.assertEqual(S.rule_path(PurePosixPath('/home/a/b/work.js')), '//home/a/b/work.js')
+        self.assertEqual(S.rule_path(PureWindowsPath('C:/Users/a/b/work.js')), '//c/Users/a/b/work.js')
+
     def test_sample_map_forms(self):
         m = {'_base': 'https://x.org/s/', 'bd': ['a.wav', 'b.wav'], 'one': 'c.wav', 'piano': {'c3': 'p1.wav', 'e3': ['p2.wav']}}
         got = S.map_sounds(m, m['_base'])

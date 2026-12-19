@@ -3,12 +3,12 @@
 
 Serves the player page, keeps a version history per piece, and hands typed requests to a model.
 
-    python3 server.py          # http://127.0.0.1:8765/player.html  (BANDLEADER_PORT changes the port)
+    python3 server.py [--open]  # http://127.0.0.1:8765/player.html  (BANDLEADER_PORT changes the port; --open opens a browser)
 
 Listens on 127.0.0.1 only. No authentication: anything on this machine can push code to the page.
 A request typed into the page starts a headless `claude -p` run, which uses the Claude account of whoever runs this.
 """
-import http.client, ipaddress, json, os, re, shutil, socket, ssl, subprocess, tempfile, threading, time, urllib.error, urllib.request
+import http.client, ipaddress, json, os, re, shutil, socket, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
@@ -25,7 +25,12 @@ BUSY = set()        # pieces with a request being worked on
 MODEL = os.environ.get('STEER_MODEL', '')   # empty: whatever the claude command uses by default
 BASE_URL = os.environ.get('STEER_BASE_URL', '')   # empty: Anthropic's own service
 LOCAL_URL = os.environ.get('STEER_LOCAL_URL', 'http://localhost:1234')   # LM Studio (or any OpenAI-style server)
-LMS = os.path.expanduser('~/.lmstudio/bin/lms')
+# programs this uses, found on the PATH so the same code runs on Linux, macOS and Windows
+LMS = shutil.which('lms') or os.path.expanduser('~/.lmstudio/bin/lms' + ('.exe' if os.name == 'nt' else ''))
+NODE_BIN = shutil.which('node') or 'node'
+FFMPEG = shutil.which('ffmpeg') or 'ffmpeg'
+CLAUDE = shutil.which('claude') or 'claude'
+PYCMD = 'python3' if shutil.which('python3') else 'python'      # how the worker is told to run steer.py
 LOCAL_CONTEXT = 16384
 PACKS = ROOT / 'samplepacks'           # sample packs the listener added: index.json plus any sample maps built here
 AUDIO = ('.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff', '.m4a')
@@ -33,13 +38,13 @@ PACK_REF = re.compile(r'github:[\w.-]+/[\w.-]+(?:/[\w.-]+)?|https://github\.com/
 RAW = 'https://raw.githubusercontent.com'
 # Pieces are model-written JavaScript. Node's permission mode lets the check read this folder and nothing else:
 # no writing files, no starting programs, no network.
-NODE = ['node', '--permission'] + [f'--allow-fs-read={ROOT / p}' for p in ('node_modules', 'dump.mjs', 'package.json')]
-NODE_ENV = {'PATH': os.environ.get('PATH', '/usr/bin:/bin')}      # and none of this process's environment
+NODE = [NODE_BIN, '--permission'] + [f'--allow-fs-read={ROOT / p}' for p in ('node_modules', 'dump.mjs', 'package.json')]
+NODE_ENV = {k: os.environ[k] for k in ('PATH', 'SystemRoot') if k in os.environ}      # and nothing else of this process's environment
 
 
 def node_version():
     try:
-        return int(subprocess.run(['node', '--version'], capture_output=True, text=True, timeout=20).stdout.strip().lstrip('v').split('.')[0])
+        return int(subprocess.run([NODE_BIN, '--version'], capture_output=True, text=True, timeout=20).stdout.strip().lstrip('v').split('.')[0])
     except (OSError, ValueError, subprocess.TimeoutExpired):
         return 0
 
@@ -167,7 +172,10 @@ How to work:
 PACK_HELP = """
 Sample packs: besides sounds.txt you may use any sound from an installed pack listed above (if none is listed, none is
 installed). If the listener names a pack that is not installed, install it with: python3 steer.py pack <github:user/repo
-or address>  and use the sound names it prints. Never write samples(...) in the piece; the player loads packs itself."""
+or address>  and use the sound names it prints. If no available sound fits what the listener asked for, you may look
+for a pack with: python3 steer.py packsearch <one or two plain words, e.g. oboe>  It lists packs that can be
+installed. Install one only when it clearly has the sound, and say in your reply which pack you installed.
+Never write samples(...) in the piece; the player loads packs itself."""
 
 
 def public_ip(host, port=443):
@@ -327,6 +335,51 @@ def install_pack(ref):
         save_packs(packs)
     count = sum(s['n'] for s in entry['sounds'].values())
     return entry, f"installed {ref}: {len(entry['sounds'])} sounds, {count} files" + (f' ({note})' if note else '')
+
+
+def rule_path(p):
+    """A path as Claude Code's permission rules want it: //abs/path, and //c/Users/... for a Windows drive."""
+    p = p if hasattr(p, 'as_posix') else Path(p)
+    rest = p.as_posix()[len(p.drive):]
+    return '//' + (p.drive[0].lower() if p.drive else '') + (rest if p.drive else rest.lstrip('/'))
+
+
+def search_packs(words):
+    """Look on GitHub for sample packs. Only repositories that have a Strudel index (strudel.json) are returned,
+    since those are the ones that install cleanly. With GITHUB_TOKEN set it also searches inside the indexes
+    for a sound name, which finds far more; without one GitHub only allows a search of repository descriptions."""
+    words = ' '.join(re.findall(r'[\w-]{2,30}', str(words)))[:80]
+    if not words:
+        raise ValueError('say what to look for, e.g. "breaks" or "choir"')
+    found = {}
+    token = os.environ.get('GITHUB_TOKEN') or os.environ.get('GH_TOKEN')
+    try:
+        if token:
+            req = urllib.request.Request('https://api.github.com/search/code?per_page=30&q=' + quote(f'{words} filename:strudel.json'),
+                                         headers={'User-Agent': 'bandleader', 'Authorization': f'Bearer {token}'})
+            with OPENER.open(req, timeout=20) as r:
+                for it in json.loads(r.read(4_000_000)).get('items', []):
+                    if it.get('path') == 'strudel.json':
+                        rep = it['repository']
+                        found.setdefault(rep['full_name'], {'ref': 'github:' + rep['full_name'], 'about': (rep.get('description') or '')[:100], 'stars': None})
+        for q in (f'{words} strudel samples', f'{words} samples strudel.json'):
+            if len(found) >= 10:
+                break
+            d = json.loads(fetch('https://api.github.com/search/repositories?per_page=25&q=' + quote(q + ' in:name,description,readme,topics')))
+            for rep in d.get('items', []):
+                if rep['full_name'] not in found and len(found) < 10 and \
+                        reachable(f"{RAW}/{rep['full_name']}/{rep['default_branch']}/strudel.json"):
+                    found[rep['full_name']] = {'ref': 'github:' + rep['full_name'], 'about': (rep.get('description') or '')[:100],
+                                               'stars': rep.get('stargazers_count')}
+    except (urllib.error.URLError, OSError, KeyError) as e:
+        if not found:
+            raise ValueError(f'the GitHub search did not answer: {e}')
+    installed = {p['ref'].lower() for p in load_packs()}
+    out = list(found.values())
+    for o in out:
+        o['about'] = re.sub(r'[^\w .,:()/&+-]', '', o['about'])       # shown to models: keep it plain
+        o['installed'] = o['ref'].lower() in installed
+    return out
 
 
 def packs_text():
@@ -581,7 +634,10 @@ def work_on(piece, req, now, compose=None):
                              muted=', '.join(now.get('muted') or []) or 'none', text=req['text'], selected=selected_line(now),
                              flag=f'--section {section} ' if section else '')
         brief += '\n' + packs_for(req) + PACK_HELP
-        cmd = ['claude', '-p', '--tools', 'Read,Edit,Bash', '--allowedTools', f'Read(/{ROOT}/**)', f"Edit(/{d / 'work.js'})", 'Bash(python3 steer.py:*)',
+        brief = brief.replace('python3 steer.py', f'{PYCMD} steer.py')
+        # dontAsk: anything not allowed here is refused, including read-only shell commands such as ls and cat
+        cmd = [CLAUDE, '-p', '--permission-mode', 'dontAsk', '--tools', 'Read,Edit,Bash', '--allowedTools',
+               f'Read({rule_path(ROOT)}/**)', f"Edit({rule_path(d / 'work.js')})", f'Bash({PYCMD} steer.py:*)',
                '--strict-mcp-config']
         if MODEL:
             cmd += ['--model', MODEL]
@@ -714,6 +770,11 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.reply(self.state(q.get('piece') or CURRENT['piece']))
             if u.path == '/api/prompts':
                 return self.reply({'prompts': load_prompts()})
+            if u.path == '/api/packs/search':
+                try:
+                    return self.reply({'results': search_packs(q.get('q') or '')})
+                except ValueError as e:
+                    return self.reply({'error': str(e)}, 400)
             if u.path == '/api/drivers':
                 return self.reply({'drivers': ['claude'] + ['local:' + m for m in local_models()]})
             if u.path == '/api/code':
@@ -753,10 +814,10 @@ class Handler(SimpleHTTPRequestHandler):
                 f.write(chunk); left -= len(chunk)
             f.close()
             # the page renders quietly to avoid clipping; measure the peak and bring it up to 1 dB below full scale
-            m = subprocess.run(['ffmpeg', '-v', 'info', '-i', f.name, '-af', 'volumedetect', '-f', 'null', '-'],
+            m = subprocess.run([FFMPEG, '-v', 'info', '-i', f.name, '-af', 'volumedetect', '-f', 'null', '-'],
                                capture_output=True, text=True, timeout=600)
             peak = float((re.findall(r'max_volume: (-?[\d.]+) dB', m.stderr) or ['0'])[-1])
-            r = subprocess.run(['ffmpeg', '-y', '-v', 'error', '-i', f.name, '-af', f'volume={-1.0 - peak:.2f}dB', *codec,
+            r = subprocess.run([FFMPEG, '-y', '-v', 'error', '-i', f.name, '-af', f'volume={-1.0 - peak:.2f}dB', *codec,
                                 '-metadata', f"title={q['piece']} v{v}",
                                 '-metadata', f"comment=Strudel piece {q['piece']}, version {v}: {ver.get('prompt', '')}"[:400],
                                 str(out)], capture_output=True, text=True, timeout=600)
@@ -843,5 +904,13 @@ class Handler(SimpleHTTPRequestHandler):
 if __name__ == '__main__':
     if node_version() < 25:
         raise SystemExit('Bandleader needs Node.js 25 or later: pieces are checked under its permission mode, which must also block the network.')
-    print(f'http://127.0.0.1:{PORT}/player.html', flush=True)
-    ThreadingHTTPServer(('127.0.0.1', PORT), Handler).serve_forever()
+    address = f'http://127.0.0.1:{PORT}/player.html'
+    print(address, flush=True)
+    httpd = ThreadingHTTPServer(('127.0.0.1', PORT), Handler)
+    if '--open' in sys.argv:
+        import webbrowser
+        webbrowser.open(address)
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass

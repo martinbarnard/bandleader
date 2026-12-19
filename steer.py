@@ -5,11 +5,13 @@
     steer.py sheet <from>-<to> [piece]          event rows of the work file for those bars
     steer.py push "<prompt>" [--section S] [piece]   check the work file, then make it the playing version
     steer.py undo | redo | goto <n> [piece]
+    steer.py pack <github:user/repo>            install a sample pack
+    steer.py packsearch <words>                 look on GitHub for sample packs
 
 Edit the work file that status prints, then push. A work file that does not evaluate is refused, so the
 playing session never breaks.
 """
-import csv, json, re, subprocess, sys, tempfile, time, urllib.request
+import csv, json, re, subprocess, sys, tempfile, time, urllib.parse, urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
@@ -38,7 +40,7 @@ def dump(work, bars, out=None):
     node = ['node', '--permission', f'--allow-fs-read={work}'] + [f'--allow-fs-read={ROOT / p}' for p in ('node_modules', 'dump.mjs', 'package.json')] \
         + ([f'--allow-fs-write={out}'] if out else [])   # see NODE in server.py
     r = subprocess.run(node + [str(ROOT / 'dump.mjs'), str(work), str(bars)] + ([out] if out else []),
-                       capture_output=True, text=True, cwd=ROOT, timeout=120, env={'PATH': os.environ.get('PATH', '/usr/bin:/bin')})
+                       capture_output=True, text=True, cwd=ROOT, timeout=120, env={k: os.environ[k] for k in ('PATH', 'SystemRoot') if k in os.environ})
     line = next((l for l in r.stdout.splitlines() if l.startswith(('OK', 'ERROR'))), 'ERROR ' + r.stderr[-300:])
     return line
 
@@ -71,6 +73,12 @@ def main():
     section = ''
     if '--section' in rest:
         i = rest.index('--section'); section = rest[i + 1]; del rest[i:i + 2]
+    if cmd == 'packsearch':                 # look on GitHub for sample packs that can be installed
+        r = call('/api/packs/search?q=' + urllib.parse.quote(' '.join(rest)))
+        for x in r.get('results', []):
+            print(f"{x['ref']}{'  (installed)' if x['installed'] else ''}  {x['about']}")
+        print(r.get('error') or f"{len(r.get('results', []))} packs found" + ('' if r.get('results') else '; try a broader word'))
+        return
     if cmd == 'pack':                       # install a sample pack: github:user/repo or an address of a sample map
         r = call('/api/packs', {'ref': rest[0]})
         print(r.get('message') or ('refused: ' + r.get('error', 'unknown problem')))
