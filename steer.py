@@ -35,9 +35,10 @@ def sections(code):
 
 
 def dump(work, bars, out=None):
-    node = ['node', '--permission', f'--allow-fs-read={ROOT}'] + ([f'--allow-fs-write={out}'] if out else [])   # see server.py
+    node = ['node', '--permission', f'--allow-fs-read={work}'] + [f'--allow-fs-read={ROOT / p}' for p in ('node_modules', 'dump.mjs', 'package.json')] \
+        + ([f'--allow-fs-write={out}'] if out else [])   # see NODE in server.py
     r = subprocess.run(node + [str(ROOT / 'dump.mjs'), str(work), str(bars)] + ([out] if out else []),
-                       capture_output=True, text=True, cwd=ROOT, timeout=120)
+                       capture_output=True, text=True, cwd=ROOT, timeout=120, env={'PATH': os.environ.get('PATH', '/usr/bin:/bin')})
     line = next((l for l in r.stdout.splitlines() if l.startswith(('OK', 'ERROR'))), 'ERROR ' + r.stderr[-300:])
     return line
 

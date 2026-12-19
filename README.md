@@ -125,8 +125,9 @@ Conventions a piece must follow: `setcpm(bpm/4)` first, so one cycle is one 4/4 
 ## Risks, stated plainly
 
 - **Model-written code is run.** Strudel pieces are JavaScript. Every candidate version is evaluated in Node by
-  `dump.mjs`, and then in your browser. The Node step runs under Node's permission mode: it can read this folder
-  and nothing else, and cannot write files, start programs or use the network. The browser step is ordinary page
+  `dump.mjs`, and then in your browser. The Node step runs under Node's permission mode: it can read the piece and
+  Strudel's own files and nothing else, sees none of your environment variables, and cannot write files, start
+  programs or use the network. The browser step is ordinary page
   JavaScript with access to this server. Only use models and prompts you trust.
 - **Sample packs are other people's files.** Their indexes are fetched by the server (public https addresses only)
   and their sound names are shown to the model, so a hostile pack could try to steer the model through its names.
