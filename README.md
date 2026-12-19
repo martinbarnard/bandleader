@@ -44,11 +44,17 @@ machine for one person. Expect rough edges.
 ## Quick start
 
 ```bash
-npm install
-python3 server.py
+python3 install.py          # on Windows: python install.py
+python3 server.py --open
 ```
 
-Open <http://127.0.0.1:8765/player.html>, pick a piece, press Play.
+`install.py` uses only Python's standard library. It checks Python, Node, ffmpeg and the model drivers, runs
+`npm install`, confirms an example piece evaluates, and for anything missing prints the command to install it on
+your system (apt, Homebrew or winget). `--open` opens the page in your browser; otherwise open
+<http://127.0.0.1:8765/player.html>. Pick a piece and press Play.
+
+The code looks its programs up on the PATH and uses no shell commands, so it is meant to run the same on Linux,
+macOS and Windows. **It has only been run on Linux.**
 
 Set `BANDLEADER_PORT` to use another port.
 
@@ -58,7 +64,7 @@ The dropdown next to Send lists the available drivers.
 
 | Driver         | How it works                                                                                                                                                                                    | Notes                                                                            |
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
-| Claude (cloud) | Runs `claude -p` in the project folder, allowed to read files, edit the one piece being worked on and run `steer.py`                                                                            | Fastest and most reliable in testing. Uses your Claude account for every request |
+| Claude (cloud) | Runs `claude -p` in the project folder, allowed to read files in this folder, edit the one piece being worked on and run `steer.py`. Everything else, including other shell commands, is refused | Fastest and most reliable in testing. Uses your Claude account for every request |
 | local: _model_ | "Plain mode": sends the rules, the file and the request to LM Studio; the model replies with search-and-replace blocks, which the server applies, checks and pushes, retrying up to three times | No tool use needed, 16k context                                                  |
 
 One run each of the same request, on an RTX 4070 Ti (12 GB). This is a first look, not a benchmark:
@@ -79,6 +85,7 @@ Environment variables:
 | `STEER_MODEL`     | Model name passed to `claude` (default: your Claude Code default)         |
 | `STEER_BASE_URL`  | Point the `claude` worker at another server that speaks the Anthropic API |
 | `STEER_LOCAL_URL` | The LM Studio server (default `http://localhost:1234`)                    |
+| `GITHUB_TOKEN` | Optional; lets pack search look inside sample indexes |
 | `STEER_TOKEN`     | Token sent to `STEER_BASE_URL`, if that server wants one                  |
 
 Choosing a local model unloads whatever LM Studio has loaded (`lms unload --all`) and loads the chosen model with
@@ -116,6 +123,12 @@ A pack is a GitHub repository (`github:user/repo`, optionally `/branch`), a gith
 of a Strudel sample map (`.json`). Installing one records its sounds in `samplepacks/index.json`; the page and the
 exporter load every installed pack, and the models are told the sound names (and file names, for small packs).
 Three ways in: the Sample packs box in the page, naming a pack in a request, or `python3 steer.py pack <pack>`.
+
+**Search GitHub** (the button beside the box, or `python3 steer.py packsearch <words>`) looks for packs by a word or
+two and lists only repositories that carry a Strudel index. Without a token GitHub only searches repository names
+and descriptions, so common words ("breaks", "choir") find packs and specific ones ("oboe") often find nothing.
+With `GITHUB_TOKEN` set it also searches inside the indexes for a sound name; that path is written but untested.
+The Claude worker may run the search itself when no available sound fits a request.
 
 If a repository has no `strudel.json` index, or its index points at files that are not there, an index is built
 from the repository's audio files: one sound per folder, with top-level files under the repository's name.

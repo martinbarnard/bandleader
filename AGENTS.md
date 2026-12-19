@@ -3,7 +3,8 @@
 Bandleader is a small local tool: a Python standard-library server (`server.py`), one page (`player.html`), an
 export worker page (`export.html`), a command-line tool (`steer.py`) and a Node script (`dump.mjs`). No build step.
 
-- Run: `npm install`, then `python3 server.py`. Tests: `python3 -m unittest discover -s tests` and `node check.mjs`.
+- Keep it portable: standard-library Python, programs found with `shutil.which`, `pathlib` paths, no shell commands.
+- Run: `python3 install.py`, then `python3 server.py`. Tests: `python3 -m unittest discover -s tests` and `node check.mjs`.
 - Do not copy Strudel source into this repository; it stays an npm dependency. The project is AGPL-3.0-or-later.
 - Do not commit `sessions/`, `exports/` or `node_modules/`.
 - The server must stay bound to 127.0.0.1. It runs model-written JavaScript; see "Risks" in the README before
