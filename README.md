@@ -56,7 +56,7 @@ The dropdown next to Send lists the available drivers.
 
 | Driver | How it works | Notes |
 |---|---|---|
-| Claude (cloud) | Runs `claude -p` in the project folder, allowed to read files, edit the one piece being worked on and run `steer.py` | Fastest and most reliable in testing. Uses your Claude account for every request |
+| Claude (cloud) | Runs `claude -p` in the project folder, allowed to read files in this folder, edit the one piece being worked on and run `steer.py` | Fastest and most reliable in testing. Uses your Claude account for every request |
 | local: *model* | "Plain mode": sends the rules, the file and the request to LM Studio; the model replies with search-and-replace blocks, which the server applies, checks and pushes, retrying up to three times | No tool use needed, 16k context |
 
 One run each of the same request, on an RTX 4070 Ti (12 GB). This is a first look, not a benchmark:

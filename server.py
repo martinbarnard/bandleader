@@ -8,7 +8,7 @@ Serves the player page, keeps a version history per piece, and hands typed reque
 Listens on 127.0.0.1 only. No authentication: anything on this machine can push code to the page.
 A request typed into the page starts a headless `claude -p` run, which uses the Claude account of whoever runs this.
 """
-import ipaddress, json, os, re, shutil, socket, subprocess, tempfile, threading, time, urllib.error, urllib.request
+import http.client, ipaddress, json, os, re, shutil, socket, ssl, subprocess, tempfile, threading, time, urllib.error, urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
@@ -170,19 +170,38 @@ installed). If the listener names a pack that is not installed, install it with:
 or address>  and use the sound names it prints. Never write samples(...) in the piece; the player loads packs itself."""
 
 
+def public_ip(host, port=443):
+    """One address of the host, after checking that every address it has is on the public internet."""
+    try:
+        addrs = sorted({a[4][0] for a in socket.getaddrinfo(host, port, proto=socket.IPPROTO_TCP)})
+    except OSError as e:
+        raise ValueError(f'{host} does not resolve: {e}')
+    if not addrs or not all(ipaddress.ip_address(a.split('%')[0]).is_global for a in addrs):
+        raise ValueError(f'{host} is not a public address')
+    return next((a for a in addrs if ':' not in a), addrs[0])
+
+
 def public_https(url):
     """Pack addresses come from strangers' files, so only fetch https addresses on the public internet: nothing on this
     machine or the local network."""
     u = urlparse(url)
     if u.scheme != 'https' or not u.hostname:
         raise ValueError(f'only https addresses are fetched, not {url[:80]}')
-    try:
-        addrs = {a[4][0] for a in socket.getaddrinfo(u.hostname, u.port or 443, proto=socket.IPPROTO_TCP)}
-    except OSError as e:
-        raise ValueError(f'{u.hostname} does not resolve: {e}')
-    if not addrs or not all(ipaddress.ip_address(a.split('%')[0]).is_global for a in addrs):
-        raise ValueError(f'{u.hostname} is not a public address')
+    public_ip(u.hostname, u.port or 443)
     return url
+
+
+class PinnedHTTPS(http.client.HTTPSConnection):
+    """Connects to the very address that was checked, so a name cannot answer "public" for the check and then
+    something private for the connection."""
+    def connect(self):
+        sock = socket.create_connection((public_ip(self.host, self.port), self.port), self.timeout)
+        self.sock = ssl.create_default_context().wrap_socket(sock, server_hostname=self.host)
+
+
+class PinnedHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req):
+        return self.do_open(PinnedHTTPS, req)
 
 
 class CheckedRedirect(urllib.request.HTTPRedirectHandler):
@@ -191,7 +210,7 @@ class CheckedRedirect(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
-OPENER = urllib.request.build_opener(CheckedRedirect)
+OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}), PinnedHandler, CheckedRedirect)
 
 
 def fetch(url, method='GET', limit=4_000_000):
@@ -522,7 +541,7 @@ def work_on(piece, req, now, compose=None):
                              muted=', '.join(now.get('muted') or []) or 'none', text=req['text'], selected=selected_line(now),
                              flag=f'--section {section} ' if section else '')
         brief += '\n' + packs_for(req) + PACK_HELP
-        cmd = ['claude', '-p', '--tools', 'Read,Edit,Bash', '--allowedTools', 'Read', f"Edit(/{d / 'work.js'})", 'Bash(python3 steer.py:*)',
+        cmd = ['claude', '-p', '--tools', 'Read,Edit,Bash', '--allowedTools', f'Read(/{ROOT}/**)', f"Edit(/{d / 'work.js'})", 'Bash(python3 steer.py:*)',
                '--strict-mcp-config']
         if MODEL:
             cmd += ['--model', MODEL]
