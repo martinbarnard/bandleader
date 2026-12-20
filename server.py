@@ -8,10 +8,12 @@ Serves the player page, keeps a version history per piece, and hands typed reque
 Listens on 127.0.0.1 only. No authentication: anything on this machine can push code to the page.
 A request typed into the page starts a headless `claude -p` run, which uses the Claude account of whoever runs this.
 """
-import http.client, ipaddress, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
+import csv, hashlib, http.client, ipaddress, json, os, re, secrets, shutil, socket, ssl, subprocess, sys, tempfile, threading, time, urllib.error, urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
+
+import lyrics
 
 ROOT = Path(__file__).resolve().parent
 SESS = ROOT / 'sessions'
@@ -25,6 +27,10 @@ BUSY = set()        # pieces with a request being worked on
 MODEL = os.environ.get('STEER_MODEL', '')   # empty: whatever the claude command uses by default
 BASE_URL = os.environ.get('STEER_BASE_URL', '')   # empty: Anthropic's own service
 LOCAL_URL = os.environ.get('STEER_LOCAL_URL', 'http://localhost:1234')   # LM Studio (or any OpenAI-style server)
+# DeepSeek's hosted models, offered only when a key is set. Requests go to DeepSeek's servers.
+DEEPSEEK_KEY = os.environ.get('DEEPSEEK_API_KEY', '')
+DEEPSEEK_URL = os.environ.get('DEEPSEEK_URL', 'https://api.deepseek.com').rstrip('/')
+DEEPSEEK_SEEN = {}
 # programs this uses, found on the PATH so the same code runs on Linux, macOS and Windows
 LMS = shutil.which('lms') or os.path.expanduser('~/.lmstudio/bin/lms' + ('.exe' if os.name == 'nt' else ''))
 NODE_BIN = shutil.which('node') or 'node'
@@ -39,7 +45,7 @@ AUDIO = ('.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff', '.m4a')
 PACK_REF = re.compile(r'github:[\w.-]+/[\w.-]+(?:/[\w.-]+)?|https://github\.com/[\w.-]+/[\w.-]+|https://[^\s\'"<>)]+\.json')
 RAW = 'https://raw.githubusercontent.com'
 # Pieces are model-written JavaScript. Node's permission mode lets the check read this folder and nothing else:
-# no writing files, no starting programs, no network.
+# no writing files, no starting programs, no network. Event rows come back on its output.
 NODE = [NODE_BIN, '--permission'] + [f'--allow-fs-read={ROOT / p}' for p in ('node_modules', 'dump.mjs', 'package.json')]
 NODE_ENV = {k: os.environ[k] for k in ('PATH', 'SystemRoot') if k in os.environ}      # and nothing else of this process's environment
 
@@ -523,6 +529,60 @@ def check_code(code):
     return None
 
 
+def events_of(code):
+    """Every note and hit of a piece, as the rows dump.mjs writes. Empty when the code does not run."""
+    with tempfile.NamedTemporaryFile('w', suffix='.js', dir=ROOT, delete=False, encoding='utf-8') as f:
+        f.write(code)
+    try:
+        r = subprocess.run(NODE + [f'--allow-fs-read={f.name}', str(ROOT / 'dump.mjs'), f.name, str(total_bars(code) or 8), '-'],
+                           capture_output=True, text=True, encoding='utf-8', errors='replace', cwd=ROOT, timeout=120, env=NODE_ENV)
+    except (OSError, subprocess.TimeoutExpired):
+        return []
+    finally:
+        os.unlink(f.name)
+    a, b = r.stdout.find('CSV-BEGIN\n'), r.stdout.rfind('\nCSV-END')
+    if a < 0 or b < a or len(r.stdout) > 30_000_000:       # did not run, or far more events than any real piece has
+        return []
+    return list(csv.DictReader(r.stdout[a + 10:b].splitlines()))
+
+
+LYRICS_SEEN, LYRICS_BUSY, LYRICS_LOCK = {}, set(), threading.Lock()
+
+
+def lyric_report(code):
+    """The lyric check for a version of a piece, remembered; None without lyrics. Runs Node, so never call it under LOCK."""
+    if not lyrics.BLOCK.search(code):
+        return None
+    key = hashlib.sha256(code.encode()).hexdigest()
+    with LYRICS_LOCK:                        # one at a time, so two askers do not both run Node for the same version
+        if key not in LYRICS_SEEN:
+            if len(LYRICS_SEEN) > 40:
+                LYRICS_SEEN.clear()
+            try:
+                LYRICS_SEEN[key] = lyrics.report(code, events_of(code))
+            except Exception as e:           # a block this cannot read must not make the piece unusable
+                LYRICS_SEEN[key] = {'blocks': [], 'notes': [], 'problems': [f'lyrics: could not be checked ({type(e).__name__})']}
+        return LYRICS_SEEN[key]
+
+
+def lyrics_for_page(code):
+    """What state() tells the page: the remembered check, or a placeholder while it is worked out in the background."""
+    if not lyrics.BLOCK.search(code):
+        return None
+    key = hashlib.sha256(code.encode()).hexdigest()
+    if key in LYRICS_SEEN:
+        return lyrics.brief(LYRICS_SEEN[key])
+    if key not in LYRICS_BUSY:
+        LYRICS_BUSY.add(key)
+        def work():
+            try:
+                lyric_report(code)
+            finally:
+                LYRICS_BUSY.discard(key)
+        threading.Thread(target=work, daemon=True).start()
+    return {'pending': True, 'problems': [], 'notes': [], 'blocks': []}
+
+
 def push_version(d, code, prompt, section, parent=None):
     meta = load(d)
     v = max((x['id'] for x in meta['versions']), default=0) + 1
@@ -551,9 +611,35 @@ def ensure_loaded(model):
     subprocess.run([LMS, 'load', model, '--context-length', str(LOCAL_CONTEXT), '--gpu', 'max', '-y'], capture_output=True, timeout=600)
 
 
-def chat(model, messages):
-    body = json.dumps({'model': model, 'messages': messages, 'temperature': 0.3, 'max_tokens': 7000}).encode()
-    req = urllib.request.Request(LOCAL_URL + '/v1/chat/completions', data=body, headers={'Content-Type': 'application/json'})
+def deepseek_models():
+    """The chat models DeepSeek offers this key; asked once, then remembered for ten minutes."""
+    if not DEEPSEEK_KEY:
+        return []
+    if time.time() - DEEPSEEK_SEEN.get('at', 0) > 600:
+        try:
+            req = urllib.request.Request(DEEPSEEK_URL + '/models', headers={'Authorization': 'Bearer ' + DEEPSEEK_KEY})
+            with urllib.request.urlopen(req, timeout=8) as r:
+                ids = [m['id'] for m in json.loads(r.read())['data']]
+            DEEPSEEK_SEEN.update(at=time.time(), ids=[i for i in ids if re.fullmatch(r'[\w.:-]{1,60}', i)])
+        except Exception:
+            DEEPSEEK_SEEN.update(at=time.time() - 540, ids=DEEPSEEK_SEEN.get('ids', []))    # try again in a minute
+    return DEEPSEEK_SEEN.get('ids', [])
+
+
+def drivers():
+    ds = deepseek_models()
+    return (['claude'] + ['deepseek:' + m for m in ds] + ['deepseek-agent:' + m for m in ds]
+            + ['local:' + m for m in local_models()])
+
+
+def chat(model, messages, remote=False):
+    # hosted models may think before answering, and that thinking counts against the limit
+    body = json.dumps({'model': model, 'messages': messages, 'temperature': 0.3, 'max_tokens': 16000 if remote else 7000}).encode()
+    if remote:
+        req = urllib.request.Request(DEEPSEEK_URL + '/chat/completions', data=body,
+                                     headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + DEEPSEEK_KEY})
+    else:
+        req = urllib.request.Request(LOCAL_URL + '/v1/chat/completions', data=body, headers={'Content-Type': 'application/json'})
     with urllib.request.urlopen(req, timeout=900) as r:
         text = json.loads(r.read())['choices'][0]['message']['content'] or ''
     return re.sub(r'<think>.*?</think>', '', text, flags=re.S)
@@ -571,13 +657,14 @@ def apply_edits(code, reply):
     return code, None
 
 
-def plain_work(piece, req, now, compose, model):
-    """Drive a local model without tools: send the file and the request, apply what comes back, check it, push it."""
+def plain_work(piece, req, now, compose, model, remote=False):
+    """Drive a model without tools: send the file and the request, apply what comes back, check it, push it."""
     d = folder(piece)
     with LOCK:
         before = load(d)['head']
         code = code_of(d, before) if before else ''
-    ensure_loaded(model)
+    if not remote:
+        ensure_loaded(model)
     section = now.get('section') or ''
     if compose:
         ask = PLAIN_COMPOSE.format(**compose)
@@ -585,11 +672,24 @@ def plain_work(piece, req, now, compose, model):
         ask = PLAIN_EDIT.format(sections=section_list(code), bar=now.get('bar', 1), section=section or 'none',
                                 loop='looping that section' if now.get('loop') else 'playing straight through',
                                 selected=selected_line(now), text=req['text'], code=code)
-    messages = [{'role': 'system', 'content': PLAIN_RULES + packs_for(req)}, {'role': 'user', 'content': ask}]
-    problem = 'no reply'
+    # words: the request is about lyrics. had: lyric problems the piece already has, which are not this request's to fix
+    words = not compose and lyrics.asked(req['text'])
+    was = lyric_report(code) if not compose else None
+    had = len(was['problems']) if was else 0
+    rules = PLAIN_RULES
+    if words:
+        rules += lyrics.HELP
+        ask += '\n\nLyrics as they stand, bar by bar:\n' + lyrics.text(was) if was else \
+            '\n\nTunes in this piece that words could be sung to (constant: where it plays):\n' + lyrics.tunes(code, events_of(code))
+    elif was:
+        ask += ('\n\nThe piece has lyrics, in the block comment that starts "/* lyrics". Leave them alone unless you change '
+                'the number of notes in a tune a heading there names; then adjust the words in that bar to match.')
+    messages = [{'role': 'system', 'content': rules + packs_for(req)}, {'role': 'user', 'content': ask}]
+    problem, spare = 'no reply', None        # spare: a version that runs but whose lyrics do not all fit
     for attempt in range(1, 4):
         req['reply'] = f'attempt {attempt} of 3' + (f' (last problem: {problem})' if attempt > 1 else '')
-        reply = chat(model, messages)
+        reply = chat(model, messages, remote)
+        (d / 'reply.txt').write_text(reply, encoding='utf-8')      # the last raw reply, kept for working out why an edit was not usable
         if compose:
             m = re.findall(r'```(?:js|javascript)?\n(.*?)```', reply, re.S)
             new, problem = (m[-1], None) if m else (None, 'no ```js block was found in the reply')
@@ -599,14 +699,31 @@ def plain_work(piece, req, now, compose, model):
             problem = 'the edits changed nothing'
         if not problem:
             problem = check_code(new)
+        misfit = ''
+        if not problem and (words or was):
+            rep = lyric_report(new)
+            if rep and rep['problems'] and (words or len(rep['problems']) > had):
+                misfit = f" Some lyric bars do not fit: {'; '.join(rep['problems'][:4])}"
+                if words:                    # only a request about the words is sent back to fix them; others just report
+                    if not spare or len(rep['problems']) < spare[2]:
+                        spare = (new, reply, len(rep['problems']), misfit)
+                    if attempt < 3:
+                        problem = 'the code runs, but the lyrics do not fit their tune yet. Fix the bars listed as problems:\n' + lyrics.text(rep)
+                    elif spare[0] is not new:
+                        problem = 'an earlier attempt fitted better'       # falls through to pushing that one
         if not problem:
             summary = (re.findall(r'SUMMARY:\s*(.+)', reply) or ['(the model gave no summary)'])[-1].strip()
             with LOCK:
                 v = push_version(d, new, req['text'][:80] if not compose else f"new tune: {compose['genre']}", section, parent=before)
-            req.update(status='done', version=v, reply=summary + (f' (took {attempt} attempts)' if attempt > 1 else ''))
+            req.update(status='done', version=v, reply=summary + misfit + (f' (took {attempt} attempts)' if attempt > 1 else ''))
             return
         messages += [{'role': 'assistant', 'content': reply[-3000:]},
                      {'role': 'user', 'content': f'That could not be used: {problem}\nSend corrected output in the same form.'}]
+    if spare:                                # better words that nearly fit than no words: the listener can ask again
+        summary = (re.findall(r'SUMMARY:\s*(.+)', spare[1]) or ['(the model gave no summary)'])[-1].strip()
+        with LOCK:
+            v = push_version(d, spare[0], req['text'][:80], section, parent=before)
+        return req.update(status='done', version=v, reply=(summary + spare[3])[:600])
     req.update(status='no change made', version=None, reply=f'Gave up after 3 attempts. Last problem: {problem}'[:600])
 
 
@@ -626,6 +743,13 @@ def work_on(piece, req, now, compose=None):
             if driver[6:] not in local_models():
                 raise ValueError(f'{driver[6:]} is not a model the local server offers')
             return plain_work(piece, req, now, compose, driver[6:])
+        kind, _, name = driver.partition(':')
+        if kind in ('deepseek', 'deepseek-agent') and name not in deepseek_models():
+            raise ValueError(f'{name} is not a model DeepSeek offers this key')
+        if kind == 'deepseek':
+            return plain_work(piece, req, now, compose, name, remote=True)
+        if kind not in ('claude', 'deepseek-agent'):
+            raise ValueError('unknown driver')
         with LOCK:
             meta = load(d)
             before = meta['head']
@@ -637,15 +761,32 @@ def work_on(piece, req, now, compose=None):
                              muted=', '.join(now.get('muted') or []) or 'none', text=req['text'], selected=selected_line(now),
                              flag=f'--section {section} ' if section else '')
         brief += '\n' + packs_for(req) + PACK_HELP
+        if not compose and not lyrics.asked(req['text']) and lyrics.BLOCK.search(code):
+            brief += ('\nThe piece has lyrics, in the block comment that starts "/* lyrics". Leave them alone unless you change '
+                      f'the number of notes in a tune a heading there names; then run: python3 steer.py vocal {piece}\n'
+                      'and adjust the words in the bars it lists.\n')
+        if not compose and lyrics.asked(req['text']):
+            brief += lyrics.HELP + f"""- To see the slots, run: python3 steer.py vocal {piece}
+  It reads the work file and prints, for every sung bar, how many notes it has, how they fall, their pitches and
+  what is written there now. Write the headings first, run it, then write words to the counts it shows. Run it
+  again before pushing; push when it reports no problems. With no lyrics block it lists the tunes you can choose.
+"""
         brief = brief.replace('python3 steer.py', f'{PYCMD} steer.py')
         # dontAsk: anything not allowed here is refused, including read-only shell commands such as ls and cat
         cmd = [CLAUDE, '-p', '--permission-mode', 'dontAsk', '--tools', 'Read,Edit,Bash', '--allowedTools',
                f'Read({rule_path(ROOT)}/**)', f"Edit({rule_path(d / 'work.js')})", f'Bash({PYCMD} steer.py:*)',
                '--strict-mcp-config']
-        if MODEL:
-            cmd += ['--model', MODEL]
         env = dict(os.environ)
-        if BASE_URL:                           # a local server that speaks the Anthropic API (LM Studio, Ollama)
+        env.pop('DEEPSEEK_API_KEY', None)      # no worker needs it under that name
+        if kind == 'deepseek-agent':           # the same Claude Code worker, talking to DeepSeek's Anthropic-style address
+            cmd += ['--model', name]
+            env.update(ANTHROPIC_BASE_URL=DEEPSEEK_URL + '/anthropic', ANTHROPIC_AUTH_TOKEN=DEEPSEEK_KEY,
+                       ANTHROPIC_MODEL=name, ANTHROPIC_SMALL_FAST_MODEL=name, ANTHROPIC_DEFAULT_HAIKU_MODEL=name,
+                       CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
+            env.pop('ANTHROPIC_API_KEY', None)
+        elif MODEL:
+            cmd += ['--model', MODEL]
+        if kind == 'claude' and BASE_URL:                           # a local server that speaks the Anthropic API (LM Studio, Ollama)
             env.update(ANTHROPIC_BASE_URL=BASE_URL, ANTHROPIC_AUTH_TOKEN=os.environ.get('STEER_TOKEN', 'local'),
                        CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC='1')
         r = subprocess.run(cmd, input=brief, capture_output=True, text=True, cwd=ROOT, timeout=600, env=env)
@@ -724,7 +865,11 @@ class Handler(SimpleHTTPRequestHandler):
     def state(self, piece):
         d = folder(piece)
         meta = load(d)
-        return {'piece': piece, 'pieces': pieces(), 'current': CURRENT['piece'], **meta, 'now': NOW.get(piece, {}),
+        try:
+            words = lyrics_for_page(code_of(d, meta['head'])) if meta.get('head') else None
+        except Exception:
+            words = None
+        return {'piece': piece, 'pieces': pieces(), 'current': CURRENT['piece'], **meta, 'now': NOW.get(piece, {}), 'lyrics': words,
                 'work': str(d / 'work.js'), 'requests': REQS.get(piece, [])[-6:], 'busy': piece in BUSY, 'packs': load_packs(),
                 'approvals': [{'id': a['id'], 'ref': a['ref']} for a in list(APPROVALS.values()) if not a['event'].is_set()]}
 
@@ -787,7 +932,7 @@ class Handler(SimpleHTTPRequestHandler):
                 except ValueError as e:
                     return self.reply({'error': str(e)}, 400)
             if u.path == '/api/drivers':
-                return self.reply({'drivers': ['claude'] + ['local:' + m for m in local_models()]})
+                return self.reply({'drivers': drivers()})
             if u.path == '/api/code':
                 with LOCK:
                     d = folder(q['piece'])

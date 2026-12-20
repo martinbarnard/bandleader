@@ -56,6 +56,12 @@
   #newform select { font: inherit; padding: .3rem; }
   #newform input { font: inherit; padding: .35rem .5rem; background: #0f1114; color: inherit; border: 1px solid #454b57; border-radius: 4px; }
   #about { margin: .4rem 0 .2rem; min-height: 1.4em; }
+  #lyrics { margin: .4rem 0; columns: 2 22rem; column-gap: 2rem; }
+  #lyrics:empty { display: none; }
+  #lyrics .lyb { break-inside: avoid; margin-bottom: .6rem; }
+  #lyrics .lyl.on { color: #4ade80; font-weight: 600; }
+  #lyrics .lyp { color: #ff7b7b; column-span: all; }
+  #lyrics .lyn { color: #ffcf5c; column-span: all; }
   #packs { margin: .5rem 0; font-size: 13px; }
   #approvals div { margin: .5rem 0; padding: .5rem .7rem; background: #3a3214; border: 1px solid #ffcf5c; border-radius: 4px; }
   #packfound div { margin: .2rem 0; }
@@ -92,6 +98,7 @@
 <div id="sections"></div>
 <div id="grid"></div>
 <div id="about"></div>
+<div id="lyrics"></div>
 <form id="ask">
   <input id="prompt" autocomplete="off" placeholder="Say what to change, in your own words: &quot;needs a different drum, more 80s, across the song&quot;">
   <select id="driver" title="which model makes the change"><option value="claude">Claude (cloud)</option></select>
@@ -354,10 +361,41 @@ function drawVersions(st) {
     tr.onclick = () => api('/api/head', { piece, v: Number(tr.dataset.v) }).then(sync);
   }
 }
+// lyrics kept in the piece: shown under the timeline, with the line being sung lit up, and any bars that do not fit
+let lyr = null, lyrKey = '', lyrOn = '';
+function drawLyrics(l) {
+  const key = JSON.stringify(l || null);
+  if (key === lyrKey) return;
+  lyrKey = key; lyr = l; lyrOn = '';
+  if (!l || !l.blocks.length) { $('lyrics').innerHTML = ''; return; }
+  $('lyrics').innerHTML = l.blocks.map((b, bi) => `<div class="lyb"><div class="dim">${esc(b.sections.map((s) => s.name).join(', '))} (sung to ${esc(b.tune)})</div>`
+    + b.lines.map((ln, li) => `<div class="lyl" id="ly_${bi}_${li}">${esc(ln.text)}</div>`).join('') + '</div>').join('')
+    + (l.problems.length ? `<div class="lyp">${l.problems.map(esc).join('<br>')}</div>` : '')
+    + ((l.notes || []).length ? `<div class="lyn">${l.notes.map(esc).join('<br>')}</div>` : '');
+  lightLyrics(Math.floor(lastPos));
+}
+function lightLyrics(bar0) {
+  if (!lyr) return;
+  let on = '';
+  lyr.blocks.forEach((b, bi) => {
+    const span = b.lines.reduce((n, x) => n + x.bars, 0);
+    for (const s of b.sections) {
+      const i = bar0 + 1 - s.from;
+      if (i < 0 || bar0 + 1 > s.to || !span) continue;
+      const k = s.repeat ? i % span : i;
+      const li = b.lines.findIndex((x) => k >= x.bar && k < x.bar + x.bars);
+      if (li >= 0) on = `ly_${bi}_${li}`;
+    }
+  });
+  if (on === lyrOn) return;
+  document.getElementById(lyrOn)?.classList.remove('on');
+  document.getElementById(on)?.classList.add('on');
+  lyrOn = on;
+}
 function drawRequests(st) {
   $('send').disabled = !!st.busy;
   $('requests').innerHTML = [...(st.requests || [])].reverse().map((r) =>
-    `<div><b>${esc(r.text)}</b> <span class="dim">(${esc(r.section || 'whole piece')}, ${esc((r.driver || 'claude').replace('local:', ''))})</span> `
+    `<div><b>${esc(r.text)}</b> <span class="dim">(${esc(r.section || 'whole piece')}, ${esc(r.driver || 'claude')})</span> `
     + (r.status === 'working' ? `<span class="working">working… ${Math.round(Date.now() / 1000 - r.time)} s ${esc(r.reply || '')}</span>`
       : `<span class="dim">${esc(r.status)}${r.version ? ', version ' + r.version : ''}, ${r.seconds} s</span><br>${esc(r.reply)}`)
     + '</div>').join('');
@@ -420,6 +458,7 @@ async function sync(st) {
   $('file').value = piece;
   drawVersions(st);
   drawRequests(st);
+  drawLyrics(st.lyrics);
   await loadPacks(st.packs);
   drawApprovals(st.approvals || []);
   if (st.head !== version) {
@@ -493,6 +532,7 @@ function show(pos) {
   $('now').innerHTML = `${fmt(pos * 240 / bpm)} &nbsp; bar <b>${bar0 + 1}</b>.${beat} of ${total} &nbsp; `
     + (sec ? `<b>${sec.name}</b> <span class="dim">(bar ${bar0 - sec.from + 1} of ${sec.bars}${looped() ? ', looping' : ''})</span>` : '');
   if (!dragging) $('bar').value = bar0 + 1;
+  lightLyrics(bar0);
   const head = document.getElementById('playhead');
   if (head) head.style.left = `calc(var(--label) + (100% - var(--label)) * ${pos / total})`;
   // what is sounding right now, by part, with the code lines it comes from
@@ -570,7 +610,7 @@ $('export').onclick = () => {
 window.addEventListener('message', (e) => {
   const m = e.data;
   if (e.origin !== location.origin || !m || !m.exporter) return;
-  if (m.status === 'rendering') $('exported').innerHTML = `<span class="working">rendering ${fmt(m.seconds)} of audio…</span>`;
+  if (m.status === 'rendering') $('exported').innerHTML = `<span class="working">rendering ${fmt(m.seconds)} of audio…${m.pct != null ? ` ${Number(m.pct) || 0}%` : ''}</span>`;
   else if (m.status === 'encoding') $('exported').innerHTML = `<span class="working">rendered in ${m.took} s, encoding…</span>`;
   else {
     $('exported').innerHTML = m.status === 'done'
@@ -632,8 +672,11 @@ setInterval(async () => {
 }, 1000);
 
 drawAbout();
+const driverName = (x) => x === 'claude' ? 'Claude (cloud)'
+  : x.startsWith('deepseek-agent:') ? `DeepSeek ${x.slice(15)} (cloud, with tools)`
+  : x.startsWith('deepseek:') ? `DeepSeek ${x.slice(9)} (cloud)` : 'local: ' + x.slice(6);
 api('/api/drivers').then((d) => {
-  $('driver').innerHTML = d.drivers.map((x) => `<option value="${esc(x)}">${x === 'claude' ? 'Claude (cloud)' : 'local: ' + esc(x.slice(6))}</option>`).join('');
+  $('driver').innerHTML = d.drivers.map((x) => `<option value="${esc(x)}">${esc(driverName(x))}</option>`).join('');
 });
 load(piece).then(tick);
 window.__player = { get pos() { return playing ? position() : null; }, get version() { return version; },

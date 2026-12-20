@@ -21,3 +21,10 @@ export worker page (`export.html`), a command-line tool (`steer.py`) and a Node 
 - Browser behaviour cannot be tested from the unit tests. Check page changes in a real browser (headless Chromium
   works; pass `--mute-audio`).
 - You cannot hear the music. Report what was measured and say plainly that it was not listened to.
+
+## Lyrics
+
+Lyrics are a `/* lyrics ... */` block inside the piece, checked by `lyrics.py` against the tune each heading names
+(format and rules: the module's docstring). Keep the check a report, never a reason to refuse a push: an unrelated
+edit to the music must not be blocked because a tune changed under its words. `lyrics.py` stays standard-library
+only and never runs code; callers pass it the event rows from `dump.mjs`.

@@ -1,4 +1,4 @@
-// usage: node dump.mjs <code file> <bars> [csv out]
+// usage: node dump.mjs <code file> <bars> [csv out, or - to print the rows]
 import fs from 'node:fs';
 import * as core from '@strudel/core';
 import * as mini from '@strudel/mini';
@@ -41,7 +41,8 @@ for (const h of haps) {
   const loc = (h.context?.locations ?? []).map((l) => (l.start?.line ?? lineOf(l.start))).filter((x) => x != null);
   rows.push([bar, beat, dur, sound, note, gain, JSON.stringify(v).replaceAll(',', ';'), [...new Set(loc)].join('|')]);
 }
-if (out) fs.writeFileSync(out, rows.map((r) => r.join(',')).join('\n') + '\n');
+if (out === '-') console.log('CSV-BEGIN\n' + rows.map((r) => r.join(',')).join('\n') + '\nCSV-END');   // to the caller, no file
+else if (out) fs.writeFileSync(out, rows.map((r) => r.join(',')).join('\n') + '\n');
 console.log(`OK cpm=${cpm} events=${haps.length} bars=${bars}`);
 // per-bar summary: count per sound
 const per = new Map(); const sounds = new Set();

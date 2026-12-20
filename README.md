@@ -26,7 +26,10 @@ machine for one person. Expect rough edges.
 - **New tune.** Give a genre and a mood; the model writes a whole piece in named sections. Tempo and key are
   optional: leave them empty and the model picks, and you steer from there.
   The form can load a saved style prompt from `prompts/` (28 are included) and save the current one back there.
-- **Export.** Renders the playing version offline and saves flac, mp3, ogg or wav.
+- **Lyrics.** Ask for words and the model writes them into the piece, fitted to a tune bar by bar. The server
+  counts syllables against notes, and the page shows the lyrics and lights the line being sung.
+- **Export.** Renders the playing version offline and saves flac, mp3, ogg or wav. Use Chrome or Chromium for
+  exports where you can (see [Export and Firefox](#export-and-firefox)).
 - **Sample packs.** Point it at a repository of samples and it installs them: type `github:user/repo` into the
   Sample packs box, or just name the pack in a request ("add some breaks from github:user/repo").
 
@@ -38,7 +41,7 @@ machine for one person. Expect rough edges.
 - A model to make the changes, one or both of:
   - the [Claude Code](https://claude.com/claude-code) command (`claude`), signed in
   - [LM Studio](https://lmstudio.ai) with its local server running and a model downloaded
-- A browser with Web Audio (tested in Chromium)
+- A browser with Web Audio. Chrome or Chromium is the better choice; Firefox plays fine but exports slowly
 - An internet connection the first time each sound is used: drum machines and instruments are fetched from their
   public repositories when played
 
@@ -67,6 +70,8 @@ The dropdown next to Send lists the available drivers.
 | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
 | Claude (cloud) | Runs `claude -p` in the project folder, allowed to read files in this folder, edit the one piece being worked on and run `steer.py`. Everything else, including other shell commands, is refused | Fastest and most reliable in testing. Uses your Claude account for every request |
 | local: _model_ | "Plain mode": sends the rules, the file and the request to LM Studio; the model replies with search-and-replace blocks, which the server applies, checks and pushes, retrying up to three times | No tool use needed, 16k context                                                  |
+| DeepSeek _model_ (cloud) | The same plain mode as the local models, sent to DeepSeek's API | Needs `DEEPSEEK_API_KEY`. No tool use; fast |
+| DeepSeek _model_ (cloud, with tools) | The same locked-down `claude -p` worker as Claude, pointed at DeepSeek's Anthropic-style address | Needs `DEEPSEEK_API_KEY` and Claude Code installed |
 
 One run each of the same request, on an RTX 4070 Ti (12 GB). This is a first look, not a benchmark:
 
@@ -88,6 +93,10 @@ Environment variables:
 | `STEER_LOCAL_URL` | The LM Studio server (default `http://localhost:1234`)                    |
 | `GITHUB_TOKEN` | Optional; lets pack search look inside sample indexes |
 | `STEER_TOKEN`     | Token sent to `STEER_BASE_URL`, if that server wants one                  |
+| `DEEPSEEK_API_KEY` | Optional; adds the DeepSeek drivers. The models offered are whatever DeepSeek lists for the key |
+| `DEEPSEEK_URL` | DeepSeek's address (default `https://api.deepseek.com`) |
+
+The DeepSeek drivers appear only when `DEEPSEEK_API_KEY` is set in the environment the server starts in. They send the piece's code, your request and the list of installed sounds to DeepSeek's servers; the "with tools" driver is a Claude Code run, so it also sends whatever Claude Code normally includes (its own instructions and your user-level Claude settings and memory files) and any project file it reads, and each request is charged to that key. One steering request on `deepseek-flash` took 3 s in plain mode and 12 s with tools; both made the right change.
 
 Choosing a local model unloads whatever LM Studio has loaded (`lms unload --all`) and loads the chosen model with
 a 16k context on the GPU.
@@ -110,6 +119,7 @@ player.html  ── every second: where the listener is, what is marked ──�
   every push, enforced by the server: code that does not evaluate, or plays nothing, is refused, so the playing session cannot be broken.
 - `export.html` renders in a hidden frame with Strudel's offline renderer; the server encodes the result with
   ffmpeg into `exports/`.
+
 - `sounds.txt` lists what the player can play (regenerate with `python3 tools/make_sounds.py`).
 - `packs/` holds two genre profiles with snippets that were each checked against a rule over their events
   (`node check.mjs`). The composer reads one as an example of form.
@@ -117,6 +127,46 @@ player.html  ── every second: where the listener is, what is marked ──�
   The folder is tracked, so prompts you save are yours to commit.
 - `pieces/` holds four example pieces from the first test (deep house and industrial rock; "A" was written from a
   brief alone, "B" with the genre pack).
+
+### Export and Firefox
+
+Firefox cannot pause an offline audio render, so Strudel has to queue every sound of the piece before rendering
+starts, and the render then takes far longer than the piece itself. To get an export out at all, Bandleader renders
+eight bars at a time in Firefox (each with four extra bars so reverb and delay tails ring out) and adds the slices
+together. All effects are kept. A three-minute piece took about two minutes this way, against one minute in
+Chromium, and the two results matched to within half a decibel with no jumps at the joins.
+
+The stitched render is not guaranteed to be identical: an effect that reacts to the overall level across a join
+(a compressor, for example) can differ slightly there. Chrome or Chromium renders the piece in one pass and is the
+better choice for exports.
+
+### Lyrics
+
+Lyrics live inside the piece, in one block comment above `arrange(...)`, so they are versioned and undone with it:
+
+```
+/* lyrics
+[verse1: verseMel]
+Sher-ry on the side-board | tur-key in the tin
+[chorus1, chorus2: hookMel]
+Crack-ers at half past | three, oh
+*/
+```
+
+A heading names the sections the words are sung in and the constant holding the tune they follow. `|` separates
+bars. In a bar every note takes one syllable: hyphens join the syllables of a word, and `_` holds a syllable over
+one more note. Words that cover fewer bars than a section, and divide it evenly, repeat.
+
+Ask in the prompt box ("write lyrics for the verses and choruses, about ..."). The model is shown, for every sung
+bar, how many notes there are and where the beats fall; `python3 steer.py vocal` prints the same table. `lyrics.py`
+then checks the result and lists each bar where syllables and notes differ. A misfit is reported, not refused: the
+version is still pushed, with the problem bars shown in red under the lyrics, so you can ask for a fix to the
+words or to the tune.
+
+The count is of written units, not of real syllables: an unsplit "turkey" counts as one. Words that look
+unsplit are pointed out in amber as a guess, which misses some and is not treated as a problem.
+
+Nothing sings the lyrics yet. Turning them into a sung voice is being tried separately.
 
 ### Sample packs
 

@@ -41,10 +41,40 @@ try {
   URL.revokeObjectURL = () => {};
   HTMLAnchorElement.prototype.click = () => {};
 
-  say('rendering', { seconds: Math.round(bars * 240 / bpm) });
+  const cps = bpm / 4 / 60, RATE = 48000;
+  const seconds = Math.round(bars * 240 / bpm);
+  const render = async (pat, from, to) => {
+    wav = null;
+    await renderPatternAudio(pat, cps, from, to, RATE, 1024, false, 'export');
+    if (!wav) throw new Error('the renderer produced no audio');
+    return wav;
+  };
+  say('rendering', { seconds });
   const t0 = performance.now();
-  await renderPatternAudio(pattern, bpm / 4 / 60, 0, bars, 48000, 1024, false, 'export');
-  if (!wav) throw new Error('the renderer produced no audio');
+  if (typeof OfflineAudioContext.prototype.suspend === 'function') {
+    await render(pattern, 0, bars);
+  } else {
+    // Firefox cannot pause an offline render, so Strudel schedules the whole piece up front and the render crawls.
+    // Render a few bars at a time instead, each with some extra bars for its tails to ring out, and add them up.
+    const STEP = 8, TAIL = 4;
+    const frames = Math.round(bars / cps * RATE);
+    const mix = [new Float32Array(frames), new Float32Array(frames)];
+    for (let b = 0; b < bars; b += STEP) {
+      const e = Math.min(b + STEP, bars);
+      // a long note or drone started in this slice must ring to its end here: later slices do not replay it
+      let last = e;
+      for (const h of pattern.queryArc(b, e)) if (h.whole && h.hasOnset()) last = Math.max(last, h.whole.end.valueOf());
+      const part = await pcm(await render(pattern.filterHaps((h) => h.whole && h.whole.begin.valueOf() < e), b, Math.ceil(last) + TAIL));
+      const at = Math.round(b / cps * RATE);
+      for (let c = 0; c < 2; c++) {
+        const src = part[Math.min(c, part.length - 1)], dst = mix[c];
+        const n = Math.min(src.length, frames - at);
+        for (let i = 0; i < n; i++) dst[at + i] += src[i];
+      }
+      say('rendering', { seconds, pct: Math.round(e / bars * 100) });
+    }
+    wav = floatWav(mix, RATE);
+  }
   say('encoding', { took: Math.round((performance.now() - t0) / 1000) });
   const r = await fetch(`/api/export?piece=${piece}&v=${v}&fmt=${fmt}`, { method: 'POST', body: wav });
   const out = await r.json();
@@ -52,5 +82,40 @@ try {
   say('done', out);
 } catch (e) {
   say('failed', { error: String(e.message || e) });
+}
+
+// read the samples out of a WAV blob (16-bit or float), one Float32Array per channel
+async function pcm(blob) {
+  const dv = new DataView(await blob.arrayBuffer());
+  let p = 12, f = null;
+  while (p < dv.byteLength - 8) {
+    const id = String.fromCharCode(dv.getUint8(p), dv.getUint8(p + 1), dv.getUint8(p + 2), dv.getUint8(p + 3));
+    const size = dv.getUint32(p + 4, true);
+    if (id === 'fmt ') f = { tag: dv.getUint16(p + 8, true), ch: dv.getUint16(p + 10, true), bits: dv.getUint16(p + 22, true) };
+    if (id === 'data') {
+      if (!f) break;
+      const bytes = f.bits / 8, n = Math.floor(Math.min(size, dv.byteLength - p - 8) / (bytes * f.ch));
+      const out = Array.from({ length: f.ch }, () => new Float32Array(n));
+      let q = p + 8;
+      for (let i = 0; i < n; i++) for (let c = 0; c < f.ch; c++, q += bytes) {
+        out[c][i] = f.tag === 3 ? dv.getFloat32(q, true) : bytes === 2 ? dv.getInt16(q, true) / 32768
+          : bytes === 3 ? ((dv.getInt8(q + 2) << 16) | dv.getUint16(q, true)) / 8388608 : dv.getInt32(q, true) / 2147483648;
+      }
+      return out;
+    }
+    p += 8 + size + (size & 1);
+  }
+  throw new Error('could not read the rendered audio');
+}
+// a 32-bit float WAV from channel arrays
+function floatWav(chans, rate) {
+  const n = chans[0].length, ch = chans.length, dv = new DataView(new ArrayBuffer(44 + n * ch * 4));
+  const str = (at, t) => [...t].forEach((x, i) => dv.setUint8(at + i, x.charCodeAt(0)));
+  str(0, 'RIFF'); dv.setUint32(4, 36 + n * ch * 4, true); str(8, 'WAVEfmt '); dv.setUint32(16, 16, true);
+  dv.setUint16(20, 3, true); dv.setUint16(22, ch, true); dv.setUint32(24, rate, true); dv.setUint32(28, rate * ch * 4, true);
+  dv.setUint16(32, ch * 4, true); dv.setUint16(34, 32, true); str(36, 'data'); dv.setUint32(40, n * ch * 4, true);
+  let q = 44;
+  for (let i = 0; i < n; i++) for (let c = 0; c < ch; c++, q += 4) dv.setFloat32(q, chans[c][i], true);
+  return new Blob([dv.buffer], { type: 'audio/wav' });
 }
 </script>

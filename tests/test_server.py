@@ -113,5 +113,84 @@ class Evaluation(unittest.TestCase):
             self.assertIsNone(S.check_code((S.ROOT / 'pieces' / f'{name}.js').read_text()), name)
 
 
+SONG = '''setcpm(120/4)
+const tune = "<[c4 d4 e4 ~] [g4@2 e4@2] [c4 d4 e4 f4] g4>"
+const chords = "<[c3,e3,g3] [f3,a3,c4]>"
+const lead = note(tune).s("triangle")
+const verse = stack(lead, note(chords).s("sawtooth").gain(0.2))
+const chorus = stack(lead.add(note(12)), lead)
+/* lyrics
+[verse: tune]
+Ring the bells | to-night
+all the way to | town
+[chorus: tune]
+Ring the bells | to-night | all the way to
+*/
+arrange([8, verse], [4, chorus])
+'''
+
+
+class Lyrics(unittest.TestCase):
+    def test_tokens(self):
+        L = S.lyrics
+        self.assertEqual(L.tokens("Christ-mas time, _ here!"), ['Christ', 'mas', 'time', '_', 'here'])
+        self.assertEqual(L.tokens(" ~ "), [])
+        self.assertEqual(L.pitch('c4'), 60)
+        self.assertEqual(L.pitch('F#3'), 54)
+        self.assertEqual(L.pitch('bb2'), 46)
+        self.assertIsNone(L.pitch('bd'))
+        self.assertEqual(L.pitch('62'), 62)
+        self.assertEqual(L.pitch(64.0), 64)
+
+    def test_block_is_read(self):
+        blocks = S.lyrics.parse(SONG)
+        self.assertEqual([(b['sections'], b['tune'], len(b['bars'])) for b in blocks], [(['verse'], 'tune', 4), (['chorus'], 'tune', 3)])
+        self.assertEqual(blocks[0]['lines'][1], {'text': 'all the way to | town', 'bar': 2, 'bars': 2})
+        self.assertEqual(S.lyrics.parse(CODE), [])
+        rests = S.lyrics.parse('/* lyrics\n[a: t]\n| la la | |\nla | la |\n*/')[0]
+        self.assertEqual(rests['bars'], [[], ['la', 'la'], [], ['la'], ['la']])
+
+    def test_words_are_checked_against_the_tune(self):
+        self.assertIsNone(S.check_code(SONG))
+        rep = S.lyric_report(SONG)
+        verse = rep['blocks'][0]['sections'][0]
+        self.assertEqual([b['notes'] for b in verse['bars']], [3, 2, 4, 1, 3, 2, 4, 1])      # chords are not counted
+        self.assertEqual(verse['repeat'], 4)                                                 # four bars of words, sung twice
+        self.assertEqual(verse['bars'][0]['rhythm'], 'DUM DUM DUM')
+        # the verse fits; the chorus words cover three of its four bars
+        self.assertEqual(rep['problems'], ['lyrics: chorus has 4 bars but its words cover 3'])
+        bad = S.lyric_report(SONG.replace('to-night\nall', 'to-night now\nall'))
+        self.assertIn('lyrics: verse bar 2 has 2 notes but 3 syllables ("to night now")', bad['problems'])
+        self.assertIsNone(S.lyric_report(CODE))
+
+    def test_tunes_are_listed_and_requests_recognised(self):
+        rows = S.events_of(SONG)
+        self.assertEqual(S.lyrics.tunes(SONG, rows), 'tune (c4 to g4): verse (20 notes), chorus (10 notes)')
+        self.assertTrue(S.lyrics.asked('write some words for the chorus'))
+        self.assertTrue(S.lyrics.asked('Lyrics please'))
+        self.assertFalse(S.lyrics.asked('make the chorus bigger'))
+        self.assertFalse(S.lyrics.asked('more reverb on the snare'))
+        self.assertFalse(S.lyrics.asked('add a vocal chop; in other words, more texture'))
+        numbered = SONG.replace('"<[c4 d4 e4 ~] [g4@2 e4@2] [c4 d4 e4 f4] g4>"', '"<[60 62 64 ~] [67@2 64@2] [60 62 64 65] 67>"')
+        self.assertIn('tune (60 to 67): verse (20 notes)', S.lyrics.tunes(numbered, S.events_of(numbered)))
+
+    def test_unsplit_words_are_pointed_out(self):
+        L = S.lyrics
+        for w in ('turkey', 'Christmas', 'sherry', "o'clock", "Grandad's", 'silence', 'really'):
+            self.assertTrue(L.crowded(w), w)
+        for w in ('time', 'Queen', 'three', 'tree', "there's", 'poured', 'yeah', 'they', 'joy', 'goes', "here", "me", "sky", "one", "the"):
+            self.assertFalse(L.crowded(w), w)
+        rep = S.lyric_report(SONG.replace('to-night', 'tonight _'))
+        self.assertEqual(rep['problems'], ['lyrics: chorus has 4 bars but its words cover 3'])
+        self.assertTrue(any('tonight may be more than one syllable' in n for n in rep['notes']))
+
+    def test_page_gets_a_placeholder_then_the_check(self):
+        code = SONG.replace('town', 'home')
+        self.assertTrue(S.lyrics_for_page(code)['pending'])
+        S.lyric_report(code)
+        self.assertEqual(len(S.lyrics_for_page(code)['blocks']), 2)
+        self.assertIsNone(S.lyrics_for_page(CODE))
+
+
 if __name__ == '__main__':
     unittest.main()

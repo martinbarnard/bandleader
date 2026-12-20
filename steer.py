@@ -3,6 +3,7 @@
 
     steer.py status [piece]                     where the listener is, the sections, the version list, the work file
     steer.py sheet <from>-<to> [piece]          event rows of the work file for those bars
+    steer.py vocal [piece]                      the lyrics of the work file checked bar by bar against their tune
     steer.py push "<prompt>" [--section S] [piece]   check the work file, then make it the playing version
     steer.py undo | redo | goto <n> [piece]
     steer.py pack <github:user/repo>            install a sample pack (the listener approves it in the page)
@@ -15,6 +16,8 @@ import csv, json, re, subprocess, sys, tempfile, time, urllib.parse, urllib.requ
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT))
+import lyrics
 import os
 URL = 'http://127.0.0.1:' + os.environ.get('BANDLEADER_PORT', '8765')
 
@@ -43,6 +46,27 @@ def dump(work, bars, out=None):
                        capture_output=True, text=True, cwd=ROOT, timeout=120, env={k: os.environ[k] for k in ('PATH', 'SystemRoot') if k in os.environ})
     line = next((l for l in r.stdout.splitlines() if l.startswith(('OK', 'ERROR'))), 'ERROR ' + r.stderr[-300:])
     return line
+
+
+def rows_of(work, bars):
+    """Run the work file and return (the OK or ERROR line, its event rows with the header first)."""
+    f = tempfile.NamedTemporaryFile(suffix='.csv', delete=False)
+    f.close()                                # closed first: Windows will not let Node write a file held open here
+    try:
+        line = dump(work, bars, f.name)
+        with open(f.name, newline='', encoding='utf-8') as c:
+            return line, list(csv.reader(c)) if line.startswith('OK') else []
+    finally:
+        os.unlink(f.name)
+
+
+def vocal_rows(work):
+    """The work file and its events, for the lyric check."""
+    code = work.read_text()
+    line, rows = rows_of(work, sum(b - a + 1 for _, a, b in sections(code)) or 8)
+    if not rows:
+        sys.exit(line)
+    return code, [dict(zip(rows[0], r)) for r in rows[1:]]
 
 
 def show(st):
@@ -97,15 +121,20 @@ def main():
         show(st)
     elif cmd == 'sheet':
         lo, hi = (int(x) for x in rest[0].split('-'))
-        with tempfile.NamedTemporaryFile(suffix='.csv') as f:
-            line = dump(work, hi, f.name)
-            print(line)
-            if line.startswith('OK'):
-                rows = list(csv.reader(open(f.name)))
-                print(','.join(rows[0]))
-                for r in rows[1:]:
-                    if lo <= int(r[0]) <= hi:
-                        print(','.join(r))
+        line, rows = rows_of(work, hi)
+        print(line)
+        if rows:
+            print(','.join(rows[0]))
+            for r in rows[1:]:
+                if lo <= int(r[0]) <= hi:
+                    print(','.join(r))
+    elif cmd == 'vocal':                    # the lyrics of the work file against the tune they are sung to
+        code, rows = vocal_rows(work)
+        if lyrics.parse(code):
+            print(lyrics.text(lyrics.report(code, rows)))
+        else:
+            print('No lyrics block in the work file yet. Tunes that words could be sung to (constant: where it plays):')
+            print(lyrics.tunes(code, rows))
     elif cmd == 'push':
         code = work.read_text()
         bars = sum(b - a + 1 for _, a, b in sections(code)) or 8
@@ -116,6 +145,11 @@ def main():
         if 'events=0 ' in line or not sections(code):
             sys.exit('refused: the work file plays nothing or has no arrange(...) section list; the playing version is unchanged')
         show(call('/api/push', {'piece': piece, 'code': code, 'prompt': rest[0] if rest else '', 'section': section}))
+        if lyrics.parse(code):               # pushed either way; say where the words do not fit so they can be fixed
+            found = lyrics.report(code, vocal_rows(work)[1])['problems']
+            print('lyrics: every bar fits' if not found else 'pushed, but these lyric bars do not fit (fix and push again):')
+            for x in found[:30]:
+                print('  ' + x)
     elif cmd in ('undo', 'redo'):
         show(call('/api/head', {'piece': piece, 'step': -1 if cmd == 'undo' else 1}))
     elif cmd == 'goto':
