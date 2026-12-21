@@ -145,7 +145,7 @@ class Lyrics(unittest.TestCase):
     def test_block_is_read(self):
         blocks = S.lyrics.parse(SONG)
         self.assertEqual([(b['sections'], b['tune'], len(b['bars'])) for b in blocks], [(['verse'], 'tune', 4), (['chorus'], 'tune', 3)])
-        self.assertEqual(blocks[0]['lines'][1], {'text': 'all the way to | town', 'bar': 2, 'bars': 2})
+        self.assertEqual({k: blocks[0]['lines'][1][k] for k in ('text', 'bar', 'bars', 'who')}, {'text': 'all the way to | town', 'bar': 2, 'bars': 2, 'who': ['lead']})
         self.assertEqual(S.lyrics.parse(CODE), [])
         rests = S.lyrics.parse('/* lyrics\n[a: t]\n| la la | |\nla | la |\n*/')[0]
         self.assertEqual(rests['bars'], [[], ['la', 'la'], [], ['la'], ['la']])
@@ -190,6 +190,140 @@ class Lyrics(unittest.TestCase):
         S.lyric_report(code)
         self.assertEqual(len(S.lyrics_for_page(code)['blocks']), 2)
         self.assertIsNone(S.lyrics_for_page(CODE))
+
+
+class Singing(unittest.TestCase):
+    """Bandleader's side of singing, which needs no engine: the song sheet, and placing the voice."""
+
+    def test_words_stay_whole(self):
+        G = S.sing
+        us = G.units(["Crack-ers at three o'-", "clock, yeah _"])
+        self.assertEqual([u[0] for u in us], ["Crack", "ers", "at", "three", "o'", "clock", "yeah", "_"])
+        self.assertEqual([u[1] for u in us], [0, 0, 1, 2, 3, 3, 4, 4])            # o'clock runs over the bar line as one word
+        self.assertEqual([u[2] for u in us], [0, 1, 0, 0, 0, 1, 0, None])
+
+    def test_song_sheet(self):
+        G = S.sing
+        sheet = G.sheet(SONG, S.events_of(SONG), title='song', source={'app': 'bandleader', 'piece': 'song', 'version': 1})
+        self.assertEqual((sheet['format'], sheet['bpm'], sheet['bar_seconds'], sheet['bars']), ('song-sheet/1', 120.0, 2.0, 12))
+        self.assertEqual(sheet['sections'], [{'name': 'verse', 'bar': 1, 'bars': 8}, {'name': 'chorus', 'bar': 9, 'bars': 4}])
+        self.assertEqual(sheet['problems'], ['chorus was not sung: its words do not fit its notes yet'])
+        (verse,) = sheet['parts']
+        self.assertEqual((verse['id'], verse['bar'], verse['bars'], verse['seconds'], verse['tune']), ('verse', 1, 8, 16.0, 'tune'))
+        self.assertEqual(verse['phrases'], [0.0, 4.0, 8.0, 12.0])
+        self.assertEqual(verse['lines'], ['Ring the bells | to-night', 'all the way to | town'])
+        self.assertEqual(len(verse['notes']), 20)                                    # one note for each syllable
+        self.assertEqual(verse['notes'][0], {'start': 0.0, 'end': 0.5, 'pitch': 60, 'word': 0, 'text': 'Ring'})
+        self.assertEqual([(n['text'], n['word']) for n in verse['notes'][3:5]], [('to', 3), ('night', 3)])   # two notes, one word
+        starts = [n['start'] for n in verse['notes']]
+        self.assertEqual(starts, sorted(starts))
+        self.assertLess(starts[-1], verse['seconds'])
+        held = G.sheet(SONG.replace('to-night\nall', 'to _\nall'), S.events_of(SONG))
+        self.assertEqual(held['parts'][0]['notes'][4], {'start': 3.0, 'end': 4.0, 'pitch': 64, 'word': 3, 'hold': True})
+        self.assertEqual(G.sheet('note("c")', [])['parts'], [])                      # nothing to sing is still a sheet
+        self.assertEqual(G.sample('3f9c2a1d0b7e44aa99'), 'sung_3f9c2a1d0b7e44aa')
+
+    def test_voice_is_placed_in_the_piece(self):
+        G = S.sing
+        new = G.place(SONG, [("verse", "sung_abc")])
+        self.assertIn('const sung = arrange(\n  [8, s("sung_abc").slow(8)],\n  [4, silence]\n).gain(1)', new)
+        self.assertTrue(new.rstrip().endswith("stack(arrange([8, verse], [4, chorus]), sung)"))
+        self.assertIsNone(S.check_code(new))
+        self.assertEqual(S.lyrics.sections(new), S.lyrics.sections(SONG))
+        self.assertEqual(S.total_bars(new), 12)
+        self.assertEqual(G.place(new, [("verse", "sung_abc")]), new)                    # doing it again changes nothing
+        louder = new.replace(").gain(1)", ").gain(1.5)")
+        self.assertIn(").gain(1.5)", G.place(louder, [("verse", "sung_xyz")]))           # a level set by hand is kept
+        self.assertIsNone(G.place('note("c")', []))
+        self.assertEqual(G.close('f(a, ")", [b]) + 1', 1), 14)
+        split = G.place('setcpm(120/4)\nconst a = note("c")\nconst song =\n  arrange([4, a])\n', [("a", "sung_x")])
+        self.assertIn('// sung-end\nconst song =\n  stack(arrange([4, a]), sung)', split)   # placed before the whole statement
+
+    def test_lines_can_be_given_to_different_singers(self):
+        G = S.sing
+        duet = SONG.replace('Ring the bells', '@anna Ring the bells').replace('all the way', '@anna+ben\nall the way')
+        self.assertEqual(G.roles(duet), ['anna', 'ben'])
+        self.assertEqual(G.roles(SONG), ['lead'])
+        self.assertIsNone(S.check_code(duet))
+        self.assertEqual(S.lyrics.report(duet, S.events_of(duet))['blocks'][0]['sections'],
+                         S.lyrics.report(SONG, S.events_of(SONG))['blocks'][0]['sections'])       # the names are not counted as words
+        sheet = G.sheet(duet, S.events_of(duet))
+        anna, ben = sheet['parts']
+        self.assertEqual([(p['id'], p['section'], p['role']) for p in sheet['parts']], [('verse~anna', 'verse', 'anna'), ('verse~ben', 'verse', 'ben')])
+        whole = G.sheet(SONG, S.events_of(SONG))['parts'][0]
+        self.assertEqual(anna['notes'], whole['notes'])                               # anna sings every line
+        self.assertEqual(ben['notes'], [n for n in whole['notes'] if 4.0 <= n['start'] < 8.0 or n['start'] >= 12.0])
+        self.assertEqual(ben['phrases'], [0.0, 4.0, 8.0, 12.0])                       # every line start, so long waits can be cut out
+        late = G.sheet(SONG.replace('Ring the bells', '@ben Ring the bells').replace('all the way to', '@anna\n_ the way to'), S.events_of(SONG))
+        self.assertEqual([p['role'] for p in late['parts']], ['ben', 'anna'])
+        self.assertNotIn(True, [n.get('hold') for n in late['parts'][1]['notes'][:1]])  # anna does not carry on ben's note
+        self.assertFalse(any(n.get('hold') for n in late['parts'][0]['notes'] if n['start'] >= 4.0))
+        bad = G.sheet(SONG.replace('Ring the bells', '@ben: Ring the'), S.events_of(SONG))
+        self.assertEqual(bad['parts'], [])
+        self.assertTrue(any('@name' in x for x in bad['problems']), bad['problems'])
+        self.assertIsNone(S.lyrics.WHO.match('@' + 'x' * 41 + ' la'))
+        self.assertEqual((ben['seconds'], ben['bars']), (anna['seconds'], anna['bars']))  # each part spans the whole section
+        new = G.place(duet, [('verse', ['sung_a', 'sung_b'])])
+        self.assertIn('[8, s("sung_a, sung_b").slow(8)]', new)                        # the two sound together
+        self.assertIsNone(S.check_code(new))
+        self.assertEqual(G.place(new, [('verse', ['sung_a']), ('verse', 'sung_b')]), new)
+
+    def test_bars_are_given_to_singers(self):
+        L, G = S.lyrics, S.sing
+        one = L.assign(SONG, 0, 1, 1, ['anna', 'ben'])                      # the second bar: "to-night"
+        self.assertIn('Ring the bells | @anna+ben to-night\n@lead all the way to | town', one)
+        blk = L.parse(one)[0]
+        self.assertEqual(blk['whos'], [['lead'], ['anna', 'ben'], ['lead'], ['lead']])
+        self.assertEqual(blk['bars'], L.parse(SONG)[0]['bars'])               # the names are not sung
+        self.assertEqual(L.report(one, S.events_of(one))['problems'], L.report(SONG, S.events_of(SONG))['problems'])
+        self.assertEqual(L.assign(one, 0, 1, 1, ['lead']), L.assign(SONG, 0, 0, 0, ['lead']))     # and back again
+        self.assertEqual(L.BLOCK.search(L.assign(one, 0, 0, 3, ['santa'])).group(0).count('@'), 1)     # one name covers the whole block
+        self.assertIsNone(L.assign(SONG, 0, 3, 9, ['x']))
+        self.assertIsNone(L.assign(SONG, 5, 0, 0, ['x']))
+        self.assertIsNone(L.assign('note("c")', 0, 0, 0, ['x']))
+        sheet = G.sheet(one, S.events_of(one))
+        self.assertEqual(sorted(p['role'] for p in sheet['parts']), ['anna', 'ben', 'lead'])
+        ben = next(p for p in sheet['parts'] if p['role'] == 'ben')
+        self.assertEqual([n['text'] for n in ben['notes']], ['to', 'night', 'to', 'night'])      # the block's words are sung twice in the section
+        self.assertIsNone(S.check_code(one))
+
+    def test_voice_is_not_added_twice(self):
+        G = S.sing
+        new = G.place(SONG, [("verse", "sung_abc")])
+        moved = new.replace('stack(arrange([8, verse], [4, chorus]), sung)', 'stack(sung.gain(.8), arrange([8, verse], [4, chorus]))')
+        again = G.place(moved, [("verse", "sung_xyz")])
+        self.assertEqual(again.count('sung)') + again.count('sung.gain(.8)'), 1)
+        self.assertIsNone(S.check_code(again))
+        labelled = G.place(SONG.replace('note("c")', 'note("c").label("sung")', 1) if 'note("c")' in SONG else SONG, [('verse', 'sung_q')])
+        self.assertIn(', sung)', labelled)                                              # a word in a string is not the voice
+        self.assertEqual(G.sample('3f9c2a1d0b7e44aa99'), 'sung_3f9c2a1d0b7e44aa')
+        self.assertNotEqual(G.sample('chorus1-v2-aaaa'), G.sample('chorus1-v2-aaab'))
+        self.assertRegex(G.sample('../x'), r'^sung_[0-9a-f]{16}$')
+
+    def test_voice_maker_replies_are_read(self):
+        V = S.voicebox
+        self.assertEqual(V.pick({'job_id': 'j', 'result': {'render_id': 'r'}}, 'render_id'), 'r')
+        self.assertEqual(V.pick({'map_id': 'm'}, 'map_id', 'id'), 'm')
+        self.assertIsNone(V.pick({'status': 'running'}, 'render_id'))
+        calls = []
+        def fake(url, name, args, timeout=60):
+            calls.append((name, args))
+            return {'create_map': {'map_id': 'santa-1'}, 'render_point': {'job_id': 'j1', 'status': 'running'},
+                    'wait': {'status': 'done', 'result': {'render_id': 'r9'}}, 'bake': {'stem': 'santa-1_x+0.00'}}[name]
+        real, V.tool = V.tool, fake
+        try:
+            made = V.make('http://x/mcp', 'Santa', 'a jolly old man with a deep voice', 'Ho ho ho, good evening everyone')
+            with self.assertRaises(RuntimeError):
+                V.make('http://x/mcp', 'Santa', 'deep', 'Ho ho ho, good evening everyone')
+        finally:
+            V.tool = real
+        self.assertEqual(made, {'stem': 'santa-1_x+0.00', 'name': 'Santa', 'map_id': 'santa-1'})
+        self.assertEqual([c[0] for c in calls], ['create_map', 'render_point', 'wait', 'bake'])
+        self.assertEqual(calls[3][1], {'map_id': 'santa-1', 'render_id': 'r9'})
+
+    def test_singing_is_off_without_settings(self):
+        self.assertIsNone(S.sing.settings() if not S.sing.CONF.exists() else None)
+        self.assertEqual(S.sing.files(Path('/nonexistent')), {})
 
 
 if __name__ == '__main__':

@@ -128,6 +128,59 @@ def main():
             for r in rows[1:]:
                 if lo <= int(r[0]) <= hi:
                     print(','.join(r))
+    elif cmd == 'voices':                   # the voices that can sing, and who sings which part of the lyrics
+        s = st.get('singer')
+        if not s:
+            sys.exit('singing is not set up on this machine')
+        print('Voices that can sing (name | id). A name is enough for the cast command:')
+        for v in s['voices']:
+            print(f"  {v['name']} | {v['id']}")
+        if not s['voices']:
+            print('  none yet')
+        names = {v['id']: v['name'] for v in s['voices']}
+        print('Parts in the lyrics and their voices:')
+        for r in s['roles'] or ['lead']:
+            print(f"  {r}: " + (', '.join(names.get(i, i) for i in s['cast'].get(r, [])) or 'no voice given: the listener\'s chosen voice sings it'))
+        if s.get('making'):
+            print(f"New voice {s['making'].get('name')}: {s['making']['status']}: {s['making']['text']}")
+        if s.get('job'):
+            print(f"Singing: {s['job']['status']}: {s['job']['text']}")
+        print('New voices can be made here.' if s.get('maker') else 'No voice maker is set up, so new voices cannot be made from here.')
+    elif cmd == 'voice':                    # make a new voice: name, how it sounds, a line for it to say
+        if len(rest) != 3:
+            sys.exit('usage: steer.py voice "<Name>" "<how it sounds>" "<a line for it to say>"')
+        r = call('/api/voice', {'piece': piece, 'name': rest[0], 'description': rest[1], 'line': rest[2]}, timeout=30)
+        if r.get('error'):
+            sys.exit('refused: ' + r['error'])
+        for _ in range(45):                 # about a minute and a half; the voice model may have to load first
+            m = (call('/api/state?piece=' + piece).get('singer') or {}).get('making') or {}
+            if m.get('status') != 'working':
+                break
+            time.sleep(2)
+        print(f"{m.get('status')}: {m.get('text')}" + (f"\nits id: {m['id']}" if m.get('id') else ''))
+        if m.get('status') == 'working':
+            print('It is still being made. Run "steer.py voices" in a minute to see whether it is there.')
+    elif cmd == 'cast':                     # give a part of the lyrics its voice or voices
+        if not rest:
+            sys.exit('usage: steer.py cast <part> <voice name or id> [<another voice> ...]   (no voices: take them away)')
+        r = call('/api/cast', {'piece': piece, 'role': rest[0], 'voices': rest[1:]}, timeout=30)
+        if r.get('error'):
+            sys.exit('refused: ' + r['error'])
+        names = {v['id']: v['name'] for v in r['singer']['voices']}
+        print(f"{rest[0]}: " + (', '.join(names.get(i, i) for i in r['singer']['cast'].get(rest[0], [])) or 'no voice'))
+    elif cmd == 'sing':                     # have the cast sing the playing version; the voice arrives as a new version later
+        r = call('/api/sing', {'piece': piece, 'voice': rest[0] if rest else ''}, timeout=30)
+        time.sleep(4)
+        j = (call('/api/state?piece=' + piece).get('singer') or {}).get('job') or {}
+        if not r.get('error') and j.get('status') == 'error':
+            r = {'error': j.get('text')}
+        print('refused: ' + str(r['error']) if r.get('error') else 'Singing has started. It takes many minutes and pushes a new version by '
+              'itself when it is done. Do not wait for it: tell the listener it is on its way.')
+    elif cmd == 'song':                     # the playing version as a song sheet (song-sheet/1), for a singing engine
+        r = call('/api/song?piece=' + piece, timeout=180)
+        if r.get('error'):
+            sys.exit('refused: ' + str(r['error']))
+        print(json.dumps(r, indent=1))
     elif cmd == 'vocal':                    # the lyrics of the work file against the tune they are sung to
         code, rows = vocal_rows(work)
         if lyrics.parse(code):

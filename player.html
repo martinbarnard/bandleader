@@ -62,6 +62,32 @@
   #lyrics .lyl.on { color: #4ade80; font-weight: 600; }
   #lyrics .lyp { color: #ff7b7b; column-span: all; }
   #lyrics .lyn { color: #ffcf5c; column-span: all; }
+  #singer, #cast, #who, #nvmsg { margin: .4rem 0; font-size: 13px; }
+  .pill { display: inline-block; padding: 0 .5rem; margin: 0 .3rem; border: 1px solid #d9a441; border-radius: 1rem; color: #d9a441; font-size: 12px; white-space: nowrap; }
+  .pill.bad { border-color: #e06c75; color: #e06c75; }
+  .spin { display: inline-block; width: .7em; height: .7em; margin-right: .35em; vertical-align: -.05em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .9s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }
+  #cast .chip { border: 1px solid #555; border-radius: 9px; padding: 0 .45em; margin-right: .3em; white-space: nowrap; }
+  #cast .chip a { color: #e88; text-decoration: none; }
+  #cast div { margin: .2rem 0; }
+  #cast .dot, #who .dot { display: inline-block; width: .7em; height: .7em; border-radius: 50%; margin-right: .3em; }
+  #sheet { color: #8ab4f8; font-size: 13px; }
+  #lyrics .lyc { cursor: pointer; padding: 0 2px; border-radius: 3px; user-select: none; }
+  #lyrics .lyc:hover, #lyrics .lyh:hover { background: #232c3b; }
+  #lyrics .lyc.sel { background: #2f4468; }
+  #lyrics .lyh { cursor: pointer; }
+  #lyrics .lyw { font-size: 11px; font-weight: 600; margin-right: .25em; }
+  #who { border: 1px solid #3a4558; border-radius: 6px; padding: .4rem .6rem; }
+  #who.idle { border-color: transparent; padding-left: 0; }
+  #who button.on { outline: 2px solid #8ab4f8; }
+  #who input { width: 11rem; }
+  #nvdlg { background: #171b22; color: inherit; border: 1px solid #3a4558; border-radius: 8px; width: min(34rem, 90vw); }
+  #nvdlg::backdrop { background: rgba(0, 0, 0, .55); }
+  #nvdlg label { display: block; margin: .5rem 0; font-size: 13px; }
+  #nvdlg input, #nvdlg textarea { display: block; width: 100%; box-sizing: border-box; margin-top: .2rem; }
+  #nvdlg h3 { margin: 0 0 .4rem; }
+  #singmsg.bad { color: #ff7b7b; }
   #packs { margin: .5rem 0; font-size: 13px; }
   #approvals div { margin: .5rem 0; padding: .5rem .7rem; background: #3a3214; border: 1px solid #ffcf5c; border-radius: 4px; }
   #packfound div { margin: .2rem 0; }
@@ -79,6 +105,7 @@
   <label><input type="checkbox" id="loop"> loop this section</label>
   <select id="fmt" title="export format"><option>flac</option><option>mp3</option><option>ogg</option><option>wav</option></select>
   <button id="export">Export audio</button>
+  <a id="sheet" href="#" hidden download title="the notes and syllables of every sung section as JSON (song-sheet/1): what a singing engine needs, without a voice">Song sheet</a>
   <span id="exported"></span>
   <span class="dim" id="status">loading…</span>
 </div>
@@ -99,6 +126,22 @@
 <div id="grid"></div>
 <div id="about"></div>
 <div id="lyrics"></div>
+<div id="who" hidden></div>
+<div id="cast" hidden></div>
+<div id="singer" hidden><span class="dim" id="voicelabel">Voice:</span> <select id="voice" title="whose voice sings the lyrics, for every singer who has no voice of their own"></select>
+  <select id="octave" title="how high the voice sings the tune"><option value="auto">octave: to suit the voice</option><option value="1">an octave up</option><option value="0">as written</option><option value="-1">an octave down</option><option value="-2">two octaves down</option></select>
+  <button id="singgo" title="sing the lyrics to their tune and add the voices to the piece; takes several minutes">Sing</button>
+  <span id="singmsg" class="dim"></span></div>
+<div id="nvmsg" class="dim"></div>
+<dialog id="nvdlg"><form method="dialog">
+  <h3>Make a new voice<span id="nvfor"></span></h3>
+  <label>Name<input id="nvname" maxlength="60" placeholder="e.g. Santa"></label>
+  <label>How it sounds<textarea id="nvdesc" rows="3" maxlength="600" placeholder="age, sex, accent, character, manner: a jolly old Englishman with a deep, warm, booming voice"></textarea></label>
+  <label>A line for it to say<textarea id="nvline" rows="2" maxlength="300" placeholder="plain words; a line it will sing works best"></textarea></label>
+  <p class="dim">It takes a minute or two. The first take is used as it comes; listen to it in the voice explorer, where a better one can be picked.</p>
+  <p class="bad" id="nverr"></p>
+  <button id="nvgo" value="go">Make the voice</button> <button value="cancel">Cancel</button>
+</form></dialog>
 <form id="ask">
   <input id="prompt" autocomplete="off" placeholder="Say what to change, in your own words: &quot;needs a different drum, more 80s, across the song&quot;">
   <select id="driver" title="which model makes the change"><option value="claude">Claude (cloud)</option></select>
@@ -125,7 +168,7 @@
 <pre id="code"></pre>
 
 <script type="module">
-import { initStrudel, samples, getAudioContext } from './node_modules/@strudel/web/dist/index.mjs';
+import { initStrudel, samples, getAudioContext, loadBuffer } from './node_modules/@strudel/web/dist/index.mjs';
 
 const $ = (id) => document.getElementById(id);
 const DS = 'https://raw.githubusercontent.com/felixroos/dough-samples/main';
@@ -363,17 +406,87 @@ function drawVersions(st) {
 }
 // lyrics kept in the piece: shown under the timeline, with the line being sung lit up, and any bars that do not fit
 let lyr = null, lyrKey = '', lyrOn = '';
+const PAL = ['#8ab4f8', '#f6a5c0', '#ffcf5c', '#b39ddb', '#80cbc4', '#ffab91', '#c5e1a5', '#e6ee9c'];
+let singers = ['lead'], sel = null, picked = new Set(), wordDrag = false, whoErr = '';
+const colour = (name) => PAL[Math.max(singers.indexOf(name), 0) % PAL.length];
+const under = (who) => `background: linear-gradient(90deg, ${who.map((w, i) => `${colour(w)} ${100 * i / who.length}% ${100 * (i + 1) / who.length}%`).join(', ')}) 0 100% / 100% 2px no-repeat`;
+const whosOf = (b) => b.lines.flatMap((ln) => ln.whos || ln.cells.map(() => ['lead']));
+const cellsOf = (b) => b.lines.flatMap((ln) => ln.cells || []);
 function drawLyrics(l) {
   const key = JSON.stringify(l || null);
   if (key === lyrKey) return;
   lyrKey = key; lyr = l; lyrOn = '';
-  if (!l || !l.blocks.length) { $('lyrics').innerHTML = ''; return; }
-  $('lyrics').innerHTML = l.blocks.map((b, bi) => `<div class="lyb"><div class="dim">${esc(b.sections.map((s) => s.name).join(', '))} (sung to ${esc(b.tune)})</div>`
-    + b.lines.map((ln, li) => `<div class="lyl" id="ly_${bi}_${li}">${esc(ln.text)}</div>`).join('') + '</div>').join('')
+  if (!l || !l.blocks.length) { $('lyrics').innerHTML = ''; sel = null; drawWho(); return; }
+  singers = [...new Set(l.blocks.flatMap((b) => whosOf(b).flat()))];
+  if (!singers.length) singers = ['lead'];
+  const many = singers.length > 1 || singers[0] !== 'lead';        // with one unnamed singer there is nothing to tell apart
+  $('lyrics').innerHTML = l.blocks.map((b, bi) => {
+    let before = null;
+    return `<div class="lyb"><div class="dim lyh" data-b="${bi}" title="click to mark all of these words">${esc(b.sections.map((s) => s.name).join(', '))} (sung to ${esc(b.tune)})</div>`
+      + b.lines.map((ln, li) => `<div class="lyl" id="ly_${bi}_${li}">` + (ln.cells || [ln.text]).map((c, ci) => {
+        const who = (ln.whos && ln.whos[ci]) || ['lead'], named = many && who.join('+') !== before;
+        before = who.join('+');
+        return (named ? `<span class="lyw" style="color: ${colour(who[0])}">${esc(who.join(' + '))}</span>` : '')
+          + `<span class="lyc" data-b="${bi}" data-i="${ln.bar + ci}" title="sung by ${esc(who.join(' and '))}; click to change"${many ? ` style="${under(who)}"` : ''}>${esc(c.trim()) || '&nbsp;–&nbsp;'}</span>`;
+      }).join('<span class="dim"> | </span>') + '</div>').join('') + '</div>';
+  }).join('')
     + (l.problems.length ? `<div class="lyp">${l.problems.map(esc).join('<br>')}</div>` : '')
     + ((l.notes || []).length ? `<div class="lyn">${l.notes.map(esc).join('<br>')}</div>` : '');
+  if (sel && !(l.blocks[sel.b] && sel.z < cellsOf(l.blocks[sel.b]).length)) sel = null;
+  paintSel(); drawWho();
   lightLyrics(Math.floor(lastPos));
 }
+const selRange = () => (sel ? [Math.min(sel.a, sel.z), Math.max(sel.a, sel.z)] : [0, -1]);
+const selWords = () => { if (!sel || !lyr) return ''; const [a, z] = selRange(); return cellsOf(lyr.blocks[sel.b]).slice(a, z + 1).map((c) => c.trim()).join(' | '); };
+function paintSel() {
+  const [a, z] = selRange();
+  for (const c of $('lyrics').querySelectorAll('.lyc')) c.classList.toggle('sel', !!sel && +c.dataset.b === sel.b && +c.dataset.i >= a && +c.dataset.i <= z);
+}
+function drawWho() {            // the bar under the lyrics: who sings the marked words
+  $('who').hidden = !lyr || !lyr.blocks.length;
+  $('who').classList.toggle('idle', !sel);
+  if (!sel) { $('who').innerHTML = '<span class="dim">To choose who sings what, click words in the lyrics: drag for more, or click a heading for all of its words.</span>'; return; }
+  const words = selWords();
+  $('who').innerHTML = `<span class="dim">Who sings</span> “${esc(words.length > 90 ? words.slice(0, 90) + '…' : words)}”<span class="dim">?</span> `
+    + singers.map((s) => `<button type="button" data-singer="${esc(s)}" class="${picked.has(s) ? 'on' : ''}" title="pick more than one to have them sing together"><span class="dot" style="background: ${colour(s)}"></span>${esc(s)}</button>`).join(' ')
+    + ` <input id="whonew" maxlength="40" placeholder="another singer, e.g. santa" title="a new singer: one word"> <button type="button" id="whogo">Apply</button> <button type="button" id="whono" title="unmark the words">×</button>`
+    + ` <span class="${whoErr ? 'bad' : 'dim'}">${esc(whoErr || 'Pick more than one to have them sing together.')}</span>`;
+}
+function markWords(b, a, z) {
+  sel = { b, a, z }; whoErr = '';
+  picked = new Set((whosOf(lyr.blocks[b])[Math.min(a, z)] || ['lead']));
+  paintSel(); drawWho();
+}
+$('lyrics').addEventListener('mousedown', (e) => {
+  const c = e.target.closest('.lyc'), h = e.target.closest('.lyh');
+  if (h && lyr) { const n = cellsOf(lyr.blocks[+h.dataset.b]).length; if (n) markWords(+h.dataset.b, 0, n - 1); return; }
+  if (!c) return;
+  e.preventDefault();
+  if (e.shiftKey && sel && sel.b === +c.dataset.b) markWords(sel.b, sel.a, +c.dataset.i); else markWords(+c.dataset.b, +c.dataset.i, +c.dataset.i);
+  wordDrag = true;
+});
+$('lyrics').addEventListener('mouseover', (e) => {
+  const c = e.target.closest('.lyc');
+  if (wordDrag && c && sel && +c.dataset.b === sel.b && +c.dataset.i !== sel.z) { sel.z = +c.dataset.i; paintSel(); drawWho(); }
+});
+document.addEventListener('mouseup', () => { wordDrag = false; });
+$('who').addEventListener('click', async (e) => {
+  const s = e.target.closest('button[data-singer]');
+  if (s) { picked.has(s.dataset.singer) ? picked.delete(s.dataset.singer) : picked.add(s.dataset.singer); const typed = $('whonew').value; drawWho(); $('whonew').value = typed; return; }
+  if (e.target.id === 'whono') { sel = null; paintSel(); drawWho(); return; }
+  if (e.target.id !== 'whogo' || !sel) return;
+  const fresh = $('whonew').value.trim();
+  if (fresh && !/^[A-Za-z_]\w{0,39}$/.test(fresh)) { whoErr = 'A singer\'s name is one word: letters, digits and _, starting with a letter.'; drawWho(); $('whonew').value = fresh; return; }
+  const who = [...picked].concat(fresh && !picked.has(fresh) ? [fresh] : []);
+  if (!who.length) { whoErr = 'Pick a singer, or name a new one.'; drawWho(); return; }
+  const [a, z] = selRange(), words = selWords();
+  const r = await api('/api/who', { piece, block: sel.b, from: a, to: z, who, words: words.length > 40 ? words.slice(0, 40) + '…' : words });
+  whoErr = r.error || '';
+  if (!r.error) picked = new Set(who);
+  await sync(r);
+  drawWho();
+});
+$('who').addEventListener('keydown', (e) => { if (e.key === 'Enter' && e.target.id === 'whonew') { e.preventDefault(); $('whogo').click(); } });
 function lightLyrics(bar0) {
   if (!lyr) return;
   let on = '';
@@ -450,6 +563,95 @@ $('packadd').onclick = async () => {
   await loadPacks(r.packs);
 };
 
+// singing: offered when the server has a singer set up and the piece has lyrics
+const loadedSung = new Set();
+async function loadSung(sung) {
+  const fresh = Object.entries(sung || {}).filter(([n]) => !loadedSung.has(n));
+  if (!fresh.length) return;
+  await ready;
+  for (const [n] of fresh) loadedSung.add(n);
+  const urls = fresh.map(([n, url]) => [n, new URL(url, location.href).href]);
+  await samples(Object.fromEntries(urls));
+  // fetch them now: a long sample first asked for at the moment it should play arrives too late and is skipped
+  await Promise.all(urls.map(([, url]) => Promise.resolve(loadBuffer(url, getAudioContext())).catch(() => {})));
+}
+function drawSinger(st) {
+  const s = st.singer;
+  $('sheet').hidden = !st.lyrics;
+  $('sheet').href = `/api/song?piece=${encodeURIComponent(piece)}&v=${st.head}`;
+  $('sheet').download = `${piece}-v${st.head}.song-sheet.json`;
+  $('singer').hidden = $('cast').hidden = !s || !st.lyrics;
+  if (!s || !st.lyrics) { $('nvmsg').textContent = ''; return; }
+  castNow = s.cast || {};
+  canMake = !!s.maker;
+  const nameOf = Object.fromEntries(s.voices.map((v) => [v.id, v.name]));
+  const pick = s.voices.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+  const mk = s.making, busy = !!mk && mk.status === 'working', here = !!mk && mk.piece === piece;
+  const mins = busy ? Math.floor((Date.now() / 1000 - mk.time) / 60) : 0;
+  const pill = (r) => (!here || mk.role !== r ? '' : busy
+    ? `<span class="pill" title="${esc(mk.text)}"><span class="spin"></span>making the voice ${esc(mk.name)}…${mins ? ` ${mins} min` : ''}</span>`
+    : mk.status === 'error' ? `<span class="pill bad" title="${esc(mk.text)}">the voice ${esc(mk.name)} was not made</span>` : '');
+  const rows = '<div class="dim">Singers and their voices</div>' + singers.map((r) => `<div><span class="dot" style="background: ${colour(r)}"></span><b>${esc(r)}</b> `
+    + (voicesOf(r).map((id) => `<span class="chip">${esc(nameOf[id] || id)} <a href="#" data-role="${esc(r)}" data-drop="${esc(id)}" title="take this voice off the singer">×</a></span>`).join('')
+       || (busy && here && mk.role === r ? '' : '<span class="dim">no voice of their own </span> '))
+    + pill(r)
+    + `<select data-role="${esc(r)}" title="give this singer a voice; several voices sing together, as a choir"><option value="">add a voice…</option>${pick}</select>`
+    + (canMake ? ` <button type="button" data-make="${esc(r)}" title="${busy ? 'one voice is made at a time: ' + esc(mk.name) + ' is being made now' : 'describe a voice and have it made for this singer'}"${busy ? ' disabled' : ''}>New voice…</button>` : '') + '</div>').join('');
+  if ($('cast').dataset.html !== rows && !$('cast').contains(document.activeElement)) { $('cast').innerHTML = rows; $('cast').dataset.html = rows; }
+  $('voicelabel').textContent = singers.length > 1 ? 'Voice for singers with none of their own:' : 'Voice:';
+  $('nvmsg').className = (mk && mk.status === 'error') || (!mk && nvErr) ? 'bad' : 'dim';
+  $('nvmsg').textContent = mk ? (mk.status === 'working' ? `making the voice ${mk.name}: ${mk.text}…` : mk.text) : nvErr;
+  const html = s.voices.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
+  if ($('voice').dataset.html !== html) { const was = $('voice').value; $('voice').innerHTML = html; $('voice').dataset.html = html; if (was) $('voice').value = was; if ($('voice').selectedIndex < 0) $('voice').selectedIndex = 0; }
+  const job = s.job, working = job && job.status === 'working';
+  $('singgo').disabled = working || !s.voices.length || st.lyrics.pending || (st.lyrics.blocks || []).length === 0;
+  const server = s.server && s.server.url ? (s.server.up ? `singing engine ${s.server.busy ? 'busy' : 'ready'}` : 'singing engine not answering') : '';
+  $('singmsg').className = job && job.status === 'error' ? 'bad' : 'dim';
+  $('singmsg').textContent = job ? (working ? `${job.text}… (${Math.round((Date.now() / 1000 - job.time) / 60)} min so far)` : job.text)
+    : (s.voices.length || !s.server.up ? server : 'no voices yet: bake one in the voice explorer');
+}
+let castNow = {}, nvErr = '', canMake = false, nvRole = '';
+const voicesOf = (r) => (Object.hasOwn(castNow, r) && Array.isArray(castNow[r]) ? castNow[r] : []);
+async function setCast(role, voices) {
+  document.activeElement && document.activeElement.blur();
+  const r = await api('/api/cast', { piece, role, voices });
+  if (r.error) { $('singmsg').className = 'bad'; $('singmsg').textContent = r.error; }
+  await sync(r);
+}
+$('cast').onchange = (e) => { const r = e.target.dataset.role; if (r && e.target.value) setCast(r, [...voicesOf(r), e.target.value]); };
+$('cast').onclick = (e) => {
+  const a = e.target.closest('a[data-drop]'), m = e.target.closest('button[data-make]');
+  if (a) { e.preventDefault(); setCast(a.dataset.role, voicesOf(a.dataset.role).filter((id) => id !== a.dataset.drop)); }
+  if (m) openVoice(m.dataset.make);
+};
+function openVoice(role) {        // the form for a new voice, filled in from what this singer sings
+  nvRole = role;
+  const mine = lyr ? lyr.blocks.flatMap((b) => { const w = whosOf(b); return cellsOf(b).filter((c, i) => (w[i] || []).includes(role)); }) : [];
+  let line = '';
+  for (const c of mine) { const t = c.replace(/[-_~]/g, '').replace(/\s+/g, ' ').trim(); if (!t) continue; if (line.length + t.length > 120) break; line += (line ? ' ' : '') + t; }
+  $('nvfor').textContent = ` for ${role}`;
+  $('nvname').value = role === 'lead' ? '' : role[0].toUpperCase() + role.slice(1);
+  $('nvline').value = line;
+  $('nverr').textContent = '';
+  $('nvdlg').showModal();
+  ($('nvname').value ? $('nvdesc') : $('nvname')).focus();
+}
+$('nvgo').onclick = async (e) => {
+  e.preventDefault();
+  const r = await api('/api/voice', { piece, role: nvRole, name: $('nvname').value, description: $('nvdesc').value, line: $('nvline').value });
+  if (r.error) { $('nverr').textContent = r.error; return; }
+  nvErr = '';
+  $('nvdlg').close();
+  document.activeElement && document.activeElement.blur();      // the list of singers is not redrawn while something in it has the focus
+  await sync(r);
+};
+$('singgo').onclick = async () => {
+  $('singgo').disabled = true;
+  const r = await api('/api/sing', { piece, voice: $('voice').value, octave: $('octave').value });
+  if (r.error) { $('singmsg').className = 'bad'; $('singmsg').textContent = r.error; }
+  await sync(r);
+};
+
 async function sync(st) {
   if (!st || !st.versions || st.piece !== piece) return;
   if (st.pieces && st.pieces.join() !== [...$('file').options].map((o) => o.value).join()) {
@@ -460,6 +662,8 @@ async function sync(st) {
   drawRequests(st);
   drawLyrics(st.lyrics);
   await loadPacks(st.packs);
+  await loadSung(st.sung);
+  drawSinger(st);
   drawApprovals(st.approvals || []);
   if (st.head !== version) {
     const text = await (await fetch(`/api/code?piece=${piece}&v=${st.head}`)).text();
@@ -571,7 +775,8 @@ function position() {
   const sec = looped();
   return sec ? sec.from + (t % sec.bars) : startBar + t;
 }
-const nowState = () => ({ bar: Math.floor(lastPos) + 1, section: focus, loop: !!looped(), playing, muted: [...muted], targets: targets(), version });
+const nowState = () => ({ bar: Math.floor(lastPos) + 1, section: focus, loop: !!looped(), playing, muted: [...muted], targets: targets(), version,
+  words: sel && lyr && lyr.blocks[sel.b] ? { sections: lyr.blocks[sel.b].sections.map((s) => s.name).join(', '), text: selWords() } : null });
 
 let dragging = false;
 $('bar').addEventListener('input', () => { dragging = true; show(Number($('bar').value) - 1); });

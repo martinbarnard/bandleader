@@ -20,12 +20,17 @@ dump.mjs writes).
 import re
 
 BLOCK = re.compile(r'/\*\s*lyrics\b(.*?)\*/', re.S)
+NAMES = r'[A-Za-z_]\w{0,39}(?:\s*\+\s*[A-Za-z_]\w{0,39}){0,7}'
+WHO = re.compile(rf'^(\s*)@({NAMES})(?:\s+|$)')      # @santa or @anna+ben at the start of a line or of a bar
 HEAD = re.compile(r'^\s*\[\s*([A-Za-z_][\w\s,]*?)\s*:\s*([A-Za-z_]\w*)\s*\]\s*$')
 EDGE = '.,;:!?"()…“”‘’'
 
 
 def parse(code):
-    """The lyric blocks of a piece: [{'sections': [...], 'tune': name, 'bars': [[token, ...], ...], 'lines': [...]}]"""
+    """The lyric blocks of a piece: [{'sections': [...], 'tune': name, 'head': the heading as written, 'bars': [[token, ...], ...],
+    'raw': [text, ...], 'whos': [[singer, ...], ...] for each bar, 'lines': [{'text', 'bar', 'bars', 'who', 'whos', 'cells', 'closed'}]}].
+    A bar or a line may start with @name (or @anna+ben): those singers sing from there until the next @name; each
+    heading starts again with the singer called lead."""
     m = BLOCK.search(code)
     out = []
     if not m:
@@ -34,14 +39,53 @@ def parse(code):
         line = raw.strip()
         h = HEAD.match(line)
         if h:
-            out.append({'sections': [s for s in re.split(r'[\s,]+', h.group(1)) if s], 'tune': h.group(2), 'bars': [], 'lines': []})
+            out.append({'sections': [s for s in re.split(r'[\s,]+', h.group(1)) if s], 'tune': h.group(2), 'head': line,
+                        'bars': [], 'raw': [], 'whos': [], 'lines': [], 'who': ['lead']})
         elif line and out:
-            first = len(out[-1]['bars'])
+            blk = out[-1]
+            w = WHO.match(line)
+            if w and not line[w.end():].strip():         # a line that only names the singers
+                blk['who'] = list(dict.fromkeys(x.strip() for x in w.group(2).split('+')))
+                continue
+            first = len(blk['bars'])
             chunks = line.split('|')
-            for chunk in chunks[:-1] if line.endswith('|') and len(chunks) > 1 else chunks:    # a closing "|" ends the last bar
-                out[-1]['bars'].append(tokens(chunk))
-            out[-1]['lines'].append({'text': line, 'bar': first, 'bars': len(out[-1]['bars']) - first})
+            closed = line.endswith('|') and len(chunks) > 1                # a closing "|" ends the last bar
+            cells = []
+            for chunk in chunks[:-1] if closed else chunks:
+                w = WHO.match(chunk)
+                if w:
+                    blk['who'] = list(dict.fromkeys(x.strip() for x in w.group(2).split('+')))
+                    chunk = w.group(1) + chunk[w.end():]
+                blk['bars'].append(tokens(chunk))
+                blk['raw'].append(chunk)                # the bar as written, for the singer: it needs the words whole
+                blk['whos'].append(list(blk['who']))
+                cells.append(chunk)
+            blk['lines'].append({'text': '|'.join(cells) + ('|' if closed else ''), 'bar': first, 'bars': len(cells),
+                                 'who': blk['whos'][first] if cells else list(blk['who']), 'whos': blk['whos'][first:], 'cells': cells, 'closed': closed})
     return out
+
+
+def assign(code, block, first, last, who):
+    """The piece with bars first..last (counted from 0 within lyric block number `block`) given to the singers `who`.
+    The lyrics block is written out again with an @name wherever the singers change. None when there is no such bar."""
+    m, blocks = BLOCK.search(code), parse(code)
+    if not m or not 0 <= block < len(blocks) or not who or not 0 <= first <= last < len(blocks[block]['bars']):
+        return None
+    blocks[block]['whos'][first:last + 1] = [list(dict.fromkeys(who)) for _ in range(last - first + 1)]
+    out = []
+    for blk in blocks:
+        out.append(blk['head'])
+        now = ['lead']
+        for ln in blk['lines']:
+            cells = []
+            for i, cell in enumerate(ln['cells']):
+                mine = blk['whos'][ln['bar'] + i]
+                if mine != now:
+                    now = mine
+                    cell = ('' if i == 0 else ' ') + '@' + '+'.join(mine) + ' ' + cell.lstrip()
+                cells.append(cell)
+            out.append(('|'.join(cells) + ('|' if ln['closed'] else '')).strip())
+    return code[:m.start(1)] + '\n' + '\n'.join(out) + '\n' + code[m.end(1):]
 
 
 def tokens(text):
@@ -242,6 +286,10 @@ Crack-ers at half past | three, oh
   open vowels. Rhyme and keep it singable. Take subject and tone from the piece's own comments and the request.
 - Hyphenate every word of more than one syllable (tur-key, not turkey): the count is of written units, so an
   unsplit word passes the count but will be sung on one note.
+- A line, or a bar within it, may start with @name to say who sings from there: "@santa Ho, ho, ho! | Good
+  eve-ning | @santa+elves ev-ery-one". "@anna+ben" means both sing together. The name holds until another @name;
+  each heading starts again with the singer called lead, who sings when nothing is said. Names are yours to choose
+  (santa, anna, choir). An @name is never counted as a syllable.
 - Do not change the music when asked only for words, and do not touch the lyrics when asked only about the music,
   except that a tune change in a sung bar needs its words adjusted to the new note count.
 """

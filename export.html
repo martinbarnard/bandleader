@@ -5,7 +5,7 @@
      server, which encodes it. It runs in its own frame because Strudel's renderer closes the audio context it
      finds, which would kill the player's live sound. -->
 <script type="module">
-import { initStrudel, samples, renderPatternAudio } from './node_modules/@strudel/web/dist/index.mjs';
+import { initStrudel, samples, renderPatternAudio, loadBuffer } from './node_modules/@strudel/web/dist/index.mjs';
 
 const q = new URLSearchParams(location.hash.slice(1));
 const piece = q.get('piece'), v = q.get('v'), fmt = q.get('fmt');
@@ -18,13 +18,15 @@ try {
   let bars = 0;
   for (const m of code.slice(code.lastIndexOf('arrange(')).matchAll(/\[\s*(\d+)\s*,\s*[A-Za-z_]\w*\s*\]/g)) bars += Number(m[1]);
   let pattern = null;
-  const packs = (await (await fetch('/api/state?piece=' + piece)).json()).packs || [];
+  const state = await (await fetch('/api/state?piece=' + piece)).json();
+  const packs = state.packs || [];
+  const sung = Object.fromEntries(Object.entries(state.sung || {}).map(([n, url]) => [n, new URL(url, location.href).href]));
   const repl = await initStrudel({
     audioContext: new AudioContext(),
     miniAllStrings: false,
     prebake: () => Promise.all([samples('github:tidalcycles/uzu-drumkit'), samples(`${DS}/tidal-drum-machines.json`),
       samples(`${DS}/piano.json`), samples(`${DS}/vcsl.json`), samples(`${DS}/mridangam.json`),
-      ...packs.map((p) => samples(new URL(p.load, location.href).href))]),
+      ...packs.map((p) => samples(new URL(p.load, location.href).href)), ...(Object.keys(sung).length ? [samples(sung)] : [])]),
     // render every sound at a third of its level so the sum cannot hit full scale; the server brings the peak back up
     editPattern: (pat) => {
       pattern = pat.fmap((v) => (v && typeof v === 'object' ? { ...v, postgain: (v.postgain ?? 1) * 0.3 } : v));
@@ -32,6 +34,8 @@ try {
     },
     onEvalError: (e) => { throw e; },
   });
+  const early = new AudioContext();          // sung parts are long: have them decoded before the render asks for them
+  await Promise.all(Object.values(sung).map((url) => Promise.resolve(loadBuffer(url, early)).catch(() => {})));
   await repl.evaluate(code, false);
   if (!pattern || !bars) throw new Error('the piece did not evaluate');
 

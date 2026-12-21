@@ -28,6 +28,9 @@ machine for one person. Expect rough edges.
   The form can load a saved style prompt from `prompts/` (28 are included) and save the current one back there.
 - **Lyrics.** Ask for words and the model writes them into the piece, fitted to a tune bar by bar. The server
   counts syllables against notes, and the page shows the lyrics and lights the line being sung.
+- **Singing (optional).** With a singing engine running, pick a voice and press Sing: the lyrics are sung to their
+  tune and the voice becomes part of the piece. The song can also be exported as a song sheet for any other singer
+  (see [Singing](#singing)).
 - **Export.** Renders the playing version offline and saves flac, mp3, ogg or wav. Use Chrome or Chromium for
   exports where you can (see [Export and Firefox](#export-and-firefox)).
 - **Sample packs.** Point it at a repository of samples and it installs them: type `github:user/repo` into the
@@ -44,6 +47,8 @@ machine for one person. Expect rough edges.
 - A browser with Web Audio. Chrome or Chromium is the better choice; Firefox plays fine but exports slowly
 - An internet connection the first time each sound is used: drum machines and instruments are fetched from their
   public repositories when played
+- Optional, for sung lyrics: a singing engine and a voice maker, which are separate programs in their own
+  repositories (see [The programs it works with](#the-programs-it-works-with))
 
 ## Quick start
 
@@ -166,7 +171,82 @@ words or to the tune.
 The count is of written units, not of real syllables: an unsplit "turkey" counts as one. Words that look
 unsplit are pointed out in amber as a guess, which misses some and is not treated as a problem.
 
-Nothing sings the lyrics yet. Turning them into a sung voice is being tried separately.
+### Singing
+
+Bandleader does not sing; it hands the song to a singing engine and puts the voice that comes back into the piece.
+The pieces are separate programs that exchange plain JSON documents, so each can be replaced:
+
+- **Bandleader** writes a **song sheet** (`song-sheet/1`): for every section whose words fit its tune, the notes
+  with a syllable on each, in seconds, and nothing about who sings. Get it from the **Song sheet** link beside
+  Export audio, from `GET /api/song?piece=<name>`, or with `python3 steer.py song`. It needs no singing engine.
+- A **voice** comes as a voice card (`voice-card/1`): a short clip and the words in it, from a voice explorer or
+  your own recording.
+- A **singing engine** takes both and returns the audio (`sung/1`).
+
+#### The programs it works with
+
+Neither is installed by `install.py` or kept in this repository. Each has its own README with how to run it, and
+each also speaks [MCP](https://modelcontextprotocol.io), so a model can use it directly.
+
+| Part | Repository | `singer.json` | What Bandleader uses it for |
+| ---- | ---------- | ------------- | --------------------------- |
+| Song | [singing-engine](https://github.com/martinbarnard/singing-engine) | `"url"`: `http://localhost:8001` as it ships (MCP at `/mcp`) | Sings a song sheet in a voice, over plain HTTP. It also holds the description of the three documents ([docs/contracts.md](https://github.com/martinbarnard/singing-engine/blob/main/docs/contracts.md)) and their [JSON Schemas](https://github.com/martinbarnard/singing-engine/tree/main/docs/schemas). |
+| Voice | [voice-exploration-engine](https://github.com/martinbarnard/voice-exploration-engine) | `"voices"`: `http://localhost:8000/mcp` as it ships | Its README is titled breeze2. Makes a new voice from a description, through its MCP tools `create_map`, `render_point`, `wait` and `bake`. Optional: without it, singing uses the voices the engine already has. |
+| Lyrics | this repository (`lyrics.py`, `sing.py`) | | Writes and checks the words and produces the song sheet. Nothing else to run. |
+
+Any program that answers the same addresses, or offers the same four tools, can stand in for either.
+
+To switch singing on, run a singing engine and copy `singer.example.json` to `singer.json` with its address
+(`{"url": "http://localhost:8001", "voices": "http://localhost:8000/mcp"}`; `voices` is optional and names a voice maker). A piece with lyrics then shows the engine's voices and a **Sing** button.
+
+#### Who sings what
+
+Click words in the lyrics to mark them: one click takes the words of a bar (between two `|`), a drag takes more,
+and a click on a heading takes all of its words. A bar under the lyrics then asks **Who sings …?** Pick a singer,
+pick several to have them sing together, or type a new singer's name, and press Apply. Each singer has a colour:
+the words they sing are underlined in it and their name stands where they come in.
+
+**Singers and their voices**, under the lyrics, lists every singer. Give each a voice from the menu; several voices
+on one singer sing together, which is how to make a choir. **New voice…** opens a form (name, how it sounds, a
+line to say, filled in from that singer's words) and asks the voice maker named in `singer.json` (`"voices"`, an MCP
+address; see [The programs it works with](#the-programs-it-works-with)) to make it; the new voice is given to that singer. The first take is used unheard: open the voice explorer
+to listen, explore around it and bake a better one. A singer with no voice of their own is sung by the voice in the
+menu beside Sing.
+
+In the code this is an `@name` at the start of a line or a bar of the lyrics block, holding until the next one;
+each heading starts again with the singer called `lead`:
+
+    [speech: santaSpeech]
+    @santa Ho, ho, ho! | Good eve-ning, ev-ery-one |
+    The elves have wrapped a mil-lion toys | @santa+elves the rein-deer are on form |
+
+Marking words pushes a version, so it can be undone. Which voice a singer has is kept with the piece, not in its
+code. The song sheet carries one part for each singer and section; each voice is sung separately and they are laid
+over each other in the piece. Everyone on a line sings the same notes for now: there are no harmonies yet.
+
+You can also just say it ("the speech is sung by Santa", "make the chorus a duet"). Words you have marked are passed
+along, so "the elves join in here" works. The model marks the lines and has the commands `steer.py voices`,
+`steer.py voice "<Name>" "<how it sounds>" "<a line>"`, `steer.py cast <singer> <voice> [...]` and `steer.py sing`.
+This needs the Claude Code driver, which can run commands; a driver that only returns code can mark the lines but
+not make or cast voices.
+
+#### What Sing does
+
+Sing sends the playing version's song sheet with the chosen voice, waits for the audio, and pushes a new version in
+which the voice plays as a sample (`const sung = arrange(...)`, stacked with the piece's own arrangement). So the
+voice is in playback, export and undo like any other part, and "turn the sax down in the choruses" is an ordinary
+request. Things to know:
+
+- The engine sings the tune in whichever octave suits the voice; the menu beside the voices overrides that.
+- Singing takes several times the length of the song. The engine keeps what it has sung, so singing again after a
+  small change only sings what changed, and sections with the same words and notes are sung once.
+- The audio is copied into `sessions/<piece>/sung/`, so a piece keeps playing without the engine running.
+- After changing the words, the tune, the tempo or the order of sections, press Sing again: the old audio no longer
+  matches.
+- Effects chained onto the piece's final `arrange(...)` apply to the voice as well.
+- The voice is not listed under "Sounding now". Its level is the `.gain(...)` at the end of the `sung` block.
+- Starting playback in the middle of a sung section leaves the voice out until the next sung section begins.
+- Use only voices you have the right to use. A clip of a real person without their consent is not one.
 
 ### Sample packs
 
@@ -213,6 +293,9 @@ Conventions a piece must follow: `setcpm(bpm/4)` first, so one cycle is one 4/4 
 - **The Claude driver spends your account.** Each request in the page starts a `claude -p` run.
 - **The model cannot hear.** It works from the code and the event list. Whether a change sounds right is for you
   to judge; Undo is the safety net.
+- **Making a voice calls the voice maker in `singer.json`** with the name, description and line given, by the page or by the model.
+- **Singing sends your lyrics and tune to the address in `singer.json`.** Keep that a program on your own machine
+  unless you mean otherwise. Audio is fetched back from that same address only.
 - **Steady 4/4 only.** Pieces without a regular bar (rubato, ambient, orchestral) do not fit the timeline.
 
 ## Tests

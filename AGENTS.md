@@ -28,3 +28,16 @@ Lyrics are a `/* lyrics ... */` block inside the piece, checked by `lyrics.py` a
 (format and rules: the module's docstring). Keep the check a report, never a reason to refuse a push: an unrelated
 edit to the music must not be blocked because a tune changed under its words. `lyrics.py` stays standard-library
 only and never runs code; callers pass it the event rows from `dump.mjs`.
+
+## Singing
+
+Bandleader does not sing. `sing.py` (standard library) writes the song sheet (`song-sheet/1`) from the lyrics block
+and the tune, sends it with a voice id to the singing engine named in `singer.json`, fetches the audio, and places it
+in the piece as a `sung` block. The engine is another program; the documents exchanged with it are defined in its
+repository (docs/contracts.md and JSON Schemas) and must not drift: change the contract there first, then here.
+Who sings a line is written in the lyrics (`@name`, parsed in `lyrics.py`); which voices a part has is kept in the piece's `meta.json` as `cast`, not in the code. Each voice is one request to the engine for that voice's parts. `voicebox.py` makes a new voice through the voice maker's MCP tools and knows nothing else about it.
+Nothing heavy belongs in this repository: no torch, no model, no engine command. Singing is optional: without
+`singer.json` the server and page behave as before, the song sheet is still available, and the tests need no engine.
+Sung audio is named by the engine's key for it, so a version's code always finds its audio and undo works. A sing job
+runs in its own thread and never under `LOCK`. The `sung` block must stay above the final `arrange(`, because the
+section list is read from the last one.

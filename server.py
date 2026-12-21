@@ -14,6 +14,8 @@ from pathlib import Path
 from urllib.parse import urlparse, parse_qs, quote
 
 import lyrics
+import sing
+import voicebox
 
 ROOT = Path(__file__).resolve().parent
 SESS = ROOT / 'sessions'
@@ -482,6 +484,13 @@ def ranges(bars):
 
 
 def selected_line(now):
+    words = now.get('words') if isinstance(now.get('words'), dict) else None
+    said = (f"They have marked these words in the lyrics (sung in {str(words.get('sections'))[:120]}): \"{str(words.get('text'))[:400]}\". "
+            'When they say "this", "these words" or "here" about singing or words, they mean these.\n') if words and words.get('text') else ''
+    return said + selected_cells(now)
+
+
+def selected_cells(now):
     marks = now.get('targets') or []
     if marks:
         lines = ['They have marked these cells on the timeline (part, where, and the code behind it):']
@@ -581,6 +590,179 @@ def lyrics_for_page(code):
                 LYRICS_BUSY.discard(key)
         threading.Thread(target=work, daemon=True).start()
     return {'pending': True, 'problems': [], 'notes': [], 'blocks': []}
+
+
+SUNG_NOTE = ('\n\nThe block between "// sung-begin" and "// sung-end" is a recorded voice singing the lyrics, and the '
+             'stack(arrange(...), sung) at the end plays it. Keep both exactly as they are, the block above the arrangement; only the .gain(...) of the block may be '
+             'changed, to make the voice louder or quieter. If you change sung words, their tune, the tempo or the order or length '
+             'of sections, say in your summary that the listener must press Sing again.\n')
+VOICE_HELP = """
+Voices
+The lyrics can be sung by recorded voices, and different lines by different singers (the @name at the start of a
+lyric line; with none, the part is called lead). You cannot hear them. What you can do:
+- python3 steer.py voices {piece}
+  lists the voices there are, the parts named in the lyrics, and which voices each part has.
+- python3 steer.py voice "<Name>" "<how it sounds: age, sex, accent, character, manner>" "<one line for it to say>"
+  makes a new voice when none fits (Santa, a child, a rough old sailor). Give the line as plain words, best a line it
+  will sing. It takes a minute or two and then shows in the list.{maker}
+- python3 steer.py cast <part> <voice name> [<another voice name> ...] {piece}
+  gives a part its voice. Several voices on one part sing it together, which is how to make a choir: put @choir on
+  the lines all sing, a singer's own @name on solo lines, and cast choir with several voices.
+- python3 steer.py sing {piece}
+  has the cast sing the playing version. Run it only when the listener asks for singing, and only after push. It takes
+  many minutes and the voice arrives as a new version by itself: do not wait for it, say it is on its way.
+A part with no voice is sung by the voice the listener last sang with, if there is one; otherwise sing is refused
+and says which parts need a voice. Run steer.py voices a minute after sing to see that it started. Say in your summary which voices you made
+and which part each sings, and that nobody has heard a new voice yet.
+"""
+SING = {}            # the singing job of each piece: {'status': working | done | error, 'text', 'time'}
+VOICES = {'time': 0.0, 'busy': False, 'voices': [], 'server': {}}
+
+
+def voices_for_page(conf):
+    """The voice list as last fetched; fetched again in the background when it is more than 20 seconds old."""
+    if time.time() - VOICES['time'] > 20 and not VOICES['busy']:
+        VOICES['busy'] = True
+        def work():
+            try:
+                VOICES['voices'], VOICES['server'] = sing.voices(conf)
+            except Exception:
+                pass
+            finally:
+                VOICES.update(time=time.time(), busy=False)
+        threading.Thread(target=work, daemon=True).start()
+    return {'voices': [{'id': v['id'], 'name': v['name']} for v in VOICES['voices']], 'server': VOICES['server']}
+
+
+MAKING = {}          # the voice being made, one at a time: {'status': working | done | error, 'text', 'time', 'name'}
+ROLE = re.compile(r'[A-Za-z_]\w{0,39}$')
+
+
+def singer_for_page(piece):
+    """What state() tells the page about singing; None when singing is not set up."""
+    conf = sing.settings()
+    if not conf:
+        return None
+    d = folder(piece)
+    meta = load(d)
+    code = code_of(d, meta['head']) if meta.get('head') else ''
+    return {**voices_for_page(conf), 'job': SING.get(piece), 'roles': sing.roles(code), 'cast': meta.get('cast') or {},
+            'maker': bool(conf.get('voices')), 'making': dict(MAKING) or None}
+
+
+def voice_named(conf, text):
+    """The voice a name or id means. Raises ValueError listing what there is."""
+    found, _ = sing.voices(conf)
+    VOICES.update(voices=found, time=time.time())
+    t = text.strip().lower()
+    if not t:
+        raise ValueError('a voice needs a name')
+    for test in (lambda v: v['id'].lower() == t, lambda v: v['name'].lower() == t, lambda v: v['name'].lower().startswith(t),
+                 lambda v: v['id'].lower().startswith(t)):
+        hit = [v for v in found if test(v)]
+        if len(hit) > 1:
+            raise ValueError(f"{text!r} could be: " + '; '.join(v['name'] for v in hit) + '. Give more of the name.')
+        if hit:
+            return hit[0]
+    raise ValueError(f"no voice is called {text!r}. Voices: " + ('; '.join(v['name'] for v in found) or 'none yet'))
+
+
+def make_voice_work(conf, name, description, line, piece=None, role=None):
+    """Have the voice maker make and bake a voice, and give it to a singer of a piece if one is named. Runs in its own thread."""
+    def say(text):
+        MAKING['text'] = text
+    try:
+        made = voicebox.make(conf['voices'], name, description, line, say)
+        for _ in range(10):                      # the singing engine lists it once the maker has it
+            found, _state = sing.voices(conf)
+            if any(v['id'] == made['stem'] for v in found):
+                VOICES.update(voices=found, time=time.time())
+                break
+            time.sleep(2)
+        if piece and role:
+            with LOCK:
+                d = folder(piece)
+                meta = load(d)
+                meta['cast'] = {**(meta.get('cast') or {}), role: [made['stem']]}
+                save(d, meta)
+        MAKING.update(status='done', id=made['stem'], text=f"made the voice {name}{' for ' + role if piece and role else ''}. Nobody has heard it yet: listen to it in the voice maker, "
+                                                           "where a better take can be picked.")
+    except Exception as e:
+        MAKING.update(status='error', text=str(e)[:400])
+
+
+def song_sheet(piece, meta, code):
+    """A version of a piece as a song sheet: what a singer needs, without a voice. Runs Node, so never under LOCK."""
+    spec = meta.get('spec') or {}
+    about = ' '.join(str(spec.get(k) or '') for k in ('genre', 'theme') if spec.get(k) and spec.get(k) != 'none given').strip()
+    return sing.sheet(code, events_of(code), title=piece, about=about[:1500],
+                      source={'app': 'bandleader', 'piece': piece, 'version': meta.get('head')})
+
+
+def sing_work(piece, voice_id, octave):
+    """Sing the playing version's lyrics and push a version with the voices in it. Runs in its own thread. Each
+    singing part of the lyrics is sung by the voices it has been given, or by `voice_id` when it has none."""
+    job = SING[piece]
+    def say(text):
+        job['text'] = text
+    try:
+        conf = sing.settings()
+        with LOCK:
+            d = folder(piece)
+            meta = load(d)
+            code = code_of(d, meta['head'])
+        song = song_sheet(piece, meta, code)
+        found, engine = sing.voices(conf)
+        if not engine.get('up'):
+            raise RuntimeError(f"the singing engine at {conf['url']} is not answering")
+        cast, names = meta.get('cast') or {}, {v['id']: v['name'] for v in found}
+        voice_id = voice_id or str(meta.get('voice') or '')            # with none given, the voice last chosen in the page
+        by_voice, bare_roles = {}, []
+        for p in song['parts']:
+            mine = [v for v in cast.get(p['role']) or []] or ([voice_id] if voice_id else [])
+            if not mine:
+                bare_roles.append(p['role'])
+            for v in mine:
+                by_voice.setdefault(v, []).append(p['id'])
+        if bare_roles:
+            raise RuntimeError('no voice is chosen for: ' + ', '.join(dict.fromkeys(bare_roles)) + '. Give each a voice (cast), or pick one in the page.')
+        gone = [v for v in by_voice if v not in names]
+        if gone:
+            raise RuntimeError('these voices are no longer there: ' + ', '.join(gone) + '. Give their parts another voice.')
+        if not by_voice:
+            raise RuntimeError('; '.join(song['problems']) or 'there are no lyrics that fit a tune yet')
+        section_of = {p['id']: p['section'] for p in song['parts']}
+        got, notes = {}, list(song['problems'])
+        for v, ids in by_voice.items():
+            label = names.get(v, v)[:40]
+            try:
+                placed, more = sing.sing(conf, song, v, d / 'sung', lambda text, label=label: say(f'{label}: {text}'), octave, ids)
+            except RuntimeError as e:
+                raise RuntimeError(f'{label}: {e}') from None
+            for pid, name in placed:
+                got.setdefault(section_of.get(pid, pid), []).append(name)
+            notes += [f'{label}: {m}' for m in more] if len(by_voice) > 1 else more
+        if not got:
+            raise RuntimeError('; '.join(notes) or 'nothing could be sung')
+        new = sing.place(code, list(got.items()))
+        problem = 'the arrangement could not be found' if new is None else check_code(new)
+        if problem:
+            raise RuntimeError('the voice could not be added to the piece: ' + problem)
+        waited = 0
+        while piece in BUSY and waited < 900:       # a request is being worked on: let it finish first
+            say('sung; waiting for the request in progress'); time.sleep(2); waited += 2
+        with LOCK:
+            if piece in BUSY:                       # checked under the lock, where requests are started
+                raise RuntimeError('a request is still being worked on. Press Sing again when it has finished: what was sung is '
+                                   'kept, so it is quick.')
+            meta = load(d)
+            if code_of(d, meta['head']) != code:
+                raise RuntimeError('the piece changed while it was being sung. Press Sing again: what was sung is kept, so it is quick.')
+            if new != code:
+                push_version(d, new, ('Sing: ' + ', '.join(names.get(v, v) for v in by_voice))[:80], '')
+        job.update(status='done', text='; '.join([f"sung: {', '.join(got)}"] + notes))
+    except Exception as e:
+        job.update(status='error', text=str(e)[:400])
 
 
 def push_version(d, code, prompt, section, parent=None):
@@ -684,6 +866,8 @@ def plain_work(piece, req, now, compose, model, remote=False):
     elif was:
         ask += ('\n\nThe piece has lyrics, in the block comment that starts "/* lyrics". Leave them alone unless you change '
                 'the number of notes in a tune a heading there names; then adjust the words in that bar to match.')
+    if sing.BEGIN in code:
+        ask += SUNG_NOTE
     messages = [{'role': 'system', 'content': rules + packs_for(req)}, {'role': 'user', 'content': ask}]
     problem, spare = 'no reply', None        # spare: a version that runs but whose lyrics do not all fit
     for attempt in range(1, 4):
@@ -765,6 +949,15 @@ def work_on(piece, req, now, compose=None):
             brief += ('\nThe piece has lyrics, in the block comment that starts "/* lyrics". Leave them alone unless you change '
                       f'the number of notes in a tune a heading there names; then run: python3 steer.py vocal {piece}\n'
                       'and adjust the words in the bars it lists.\n')
+        if not compose and sing.BEGIN in code:
+            brief += SUNG_NOTE
+        conf = sing.settings()
+        if conf and not compose and (lyrics.asked(req['text']) or re.search(r'\b(voices?|sings?|sung|sing-?along|singers?|duet|choir|solo|cast)\b', req['text'], re.I)):
+            brief += VOICE_HELP.format(piece=piece, maker='' if conf.get('voices') else ' (Not possible here: no voice maker is set up.)')
+            if not lyrics.asked(req['text']) and lyrics.BLOCK.search(code):
+                brief += ('To say who sings a line, you may add or change the @name at the start of lines in the lyrics block: '
+                          '"@santa Ho, ho, ho! | Good eve-ning"; "@anna+ben" for two together. The name holds until the next @name; '
+                          'each heading starts again with lead.\n')
         if not compose and lyrics.asked(req['text']):
             brief += lyrics.HELP + f"""- To see the slots, run: python3 steer.py vocal {piece}
   It reads the work file and prints, for every sung bar, how many notes it has, how they fall, their pitches and
@@ -870,6 +1063,7 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception:
             words = None
         return {'piece': piece, 'pieces': pieces(), 'current': CURRENT['piece'], **meta, 'now': NOW.get(piece, {}), 'lyrics': words,
+                'singer': singer_for_page(piece), 'sung': {n: f'/sessions/{d.name}/sung/{f}' for n, f in sing.files(d / 'sung').items()},
                 'work': str(d / 'work.js'), 'requests': REQS.get(piece, [])[-6:], 'busy': piece in BUSY, 'packs': load_packs(),
                 'approvals': [{'id': a['id'], 'ref': a['ref']} for a in list(APPROVALS.values()) if not a['event'].is_set()]}
 
@@ -933,6 +1127,13 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.reply({'error': str(e)}, 400)
             if u.path == '/api/drivers':
                 return self.reply({'drivers': drivers()})
+            if u.path == '/api/song':             # the piece as a song sheet (song-sheet/1), for a singing engine
+                with LOCK:
+                    d = folder(q['piece'])
+                    meta = load(d)
+                    meta = {**meta, 'head': int(q.get('v') or meta['head'])}
+                    code = code_of(d, meta['head'])
+                return self.reply(json.dumps(song_sheet(q['piece'], meta, code), indent=1))
             if u.path == '/api/code':
                 with LOCK:
                     d = folder(q['piece'])
@@ -1038,6 +1239,78 @@ class Handler(SimpleHTTPRequestHandler):
                     return self.reply({'error': str(e), 'packs': load_packs()}, 400)
                 return self.reply({'message': msg, 'sounds': list(entry['sounds']), 'packs': load_packs()})
             piece = data.get('piece') or CURRENT['piece']
+            if u.path == '/api/voice':             # make a new voice from a description, through the voice maker
+                conf = sing.settings()
+                if not conf or not conf.get('voices'):
+                    return self.reply({'error': 'no voice maker is set up: singer.json has no "voices" address'}, 400)
+                with LOCK:
+                    folder(piece)
+                    if MAKING.get('status') == 'working':
+                        return self.reply({'error': f"the voice {MAKING.get('name')} is still being made", **self.state(piece)}, 409)
+                    name, about, line = (' '.join(str(data.get(k) or '').split()) for k in ('name', 'description', 'line'))
+                    if not name or len(about) < 8 or len(line) < 8:
+                        return self.reply({'error': 'a voice needs a name, a description of how it sounds, and a line for it to say'}, 400)
+                    MAKING.clear()
+                    role = str(data.get('role') or '')
+                    MAKING.update(status='working', text='starting', time=time.time(), name=name[:60], piece=piece, role=role if ROLE.match(role) else '')
+                    threading.Thread(target=make_voice_work, args=(conf, name, about, line, piece if ROLE.match(role) else None, role), daemon=True).start()
+                    return self.reply(self.state(piece))
+            if u.path == '/api/who':               # who sings some bars of the lyrics: {piece, block, from, to, who: [singers]}
+                who = data.get('who')
+                if not isinstance(who, list) or not 1 <= len(who) <= 8 or not all(isinstance(w, str) and ROLE.match(w) for w in who):
+                    return self.reply({'error': 'a singer\'s name is one word of letters, digits and _, starting with a letter'}, 400)
+                with LOCK:
+                    d = folder(piece)
+                    meta = load(d)
+                    if piece in BUSY:
+                        return self.reply({'error': 'a request is being worked on; try again when it has finished', **self.state(piece)}, 409)
+                    code = code_of(d, meta['head']) if meta.get('head') else ''
+                    try:
+                        new = lyrics.assign(code, int(data.get('block')), int(data.get('from')), int(data.get('to')), who)
+                    except (TypeError, ValueError):
+                        new = None
+                    if new is None:
+                        return self.reply({'error': 'those words are not in the lyrics as they are now', **self.state(piece)}, 400)
+                    if new != code:
+                        push_version(d, new, ('Singers: ' + ' and '.join(who) + ' sing ' + str(data.get('words') or 'the marked words'))[:80], '')
+                    return self.reply(self.state(piece))
+            if u.path == '/api/cast':              # which voices sing a part of the lyrics: {piece, role, voices: [names or ids]}
+                conf = sing.settings()
+                role, wanted = str(data.get('role') or ''), data.get('voices')
+                if not conf or not ROLE.match(role) or not isinstance(wanted, list) or len(wanted) > 8:
+                    return self.reply({'error': 'cast needs a part name and up to eight voices'}, 400)
+                try:
+                    ids = list(dict.fromkeys(voice_named(conf, str(w))['id'] for w in wanted))
+                except ValueError as e:
+                    return self.reply({'error': str(e)}, 400)
+                with LOCK:
+                    d = folder(piece)
+                    meta = load(d)
+                    cast = dict(meta.get('cast') or {})
+                    cast.pop(role, None)
+                    if ids:
+                        cast[role] = ids
+                    meta['cast'] = cast
+                    save(d, meta)
+                    return self.reply(self.state(piece))
+            if u.path == '/api/sing':              # sing the lyrics of the playing version in a chosen voice
+                if not sing.settings():
+                    return self.reply({'error': 'singing is not set up: there is no singer.json'}, 400)
+                with LOCK:
+                    folder(piece)
+                    if SING.get(piece, {}).get('status') == 'working':
+                        return self.reply({'error': 'this piece is already being sung', **self.state(piece)}, 409)
+                    octave = data.get('octave')
+                    octave = max(-3, min(3, int(octave))) if octave not in (None, '', 'auto') else None
+                    if data.get('voice'):                 # remembered, so a later Sing without one (a model's) uses it
+                        d = folder(piece)
+                        meta = load(d)
+                        if meta.get('voice') != str(data['voice']):
+                            meta['voice'] = str(data['voice'])[:200]
+                            save(d, meta)
+                    SING[piece] = {'status': 'working', 'text': 'starting', 'time': time.time()}
+                    threading.Thread(target=sing_work, args=(piece, str(data.get('voice') or ''), octave), daemon=True).start()
+                    return self.reply(self.state(piece))
             with LOCK:
                 d = folder(piece)
                 meta = load(d)
