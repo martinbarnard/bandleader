@@ -1,0 +1,71 @@
+# The two programs Bandleader sings through, as one deployment. Bandleader itself runs on the machine, not in here.
+#
+#   python3 up.py                      # the usual way: starts these, then Bandleader
+#
+# By hand:
+#   mkdir -p ~/.cache/singing-engine ~/.local/share/singing-engine/voices \
+#            ~/.cache/breezetts2 ~/.cache/boyo-breeze2-docker ~/.local/share/breeze2      # otherwise Docker makes them as root
+#   docker compose up -d --build
+#
+#   singing engine   http://localhost:8001   (MCP at /mcp)    https://github.com/martinbarnard/singing-engine
+#   voice explorer   http://localhost:8000/explorer   (MCP at /mcp)    https://github.com/martinbarnard/voice-exploration-engine
+#
+# Both are published on this machine only: neither has a login.
+# They are built from their own repositories. To build from a checkout instead, set SINGING_ENGINE_SRC or
+# VOICE_ENGINE_SRC to its folder (for example ../singing-engine). Their settings, names and data folders are the same
+# as in each repository's own docker-compose.yml, so voices and models already on this machine are used as they are.
+# Without an NVIDIA card, start the singing engine only: docker compose up -d --build singing
+name: bandleader
+
+services:
+  singing:
+    build: ${SINGING_ENGINE_SRC:-https://github.com/martinbarnard/singing-engine.git#main}
+    image: singing-engine
+    container_name: singing-engine
+    restart: unless-stopped
+    user: "${SINGING_UID:-1000}:${SINGING_GID:-1000}"
+    ports:
+      - "127.0.0.1:${SINGING_PORT:-8001}:8001"
+    environment:
+      # voice cards come from the voice explorer. Its links say "localhost", which from in here is the service below
+      SINGING_VOICE_SOURCES: ${SINGING_VOICE_SOURCES:-http://localhost:8000/api/baked?cards=1}
+      SINGING_LOCALHOST_ALIAS: breeze2
+      SINGING_PUBLIC_URL: http://localhost:${SINGING_PORT:-8001}
+      SINGING_HOST_DATA_DIR: ${SINGING_DATA_DIR:-${HOME}/.local/share/singing-engine}
+      SINGING_THREADS: ${SINGING_THREADS:-}
+      SINGING_ALLOWED_HOSTS: ${SINGING_ALLOWED_HOSTS:-}
+      SINGING_MCP_ALLOWED_HOSTS: ${SINGING_MCP_ALLOWED_HOSTS:-}
+    volumes:
+      - ${SINGING_MODEL_DIR:-~/.cache/singing-engine}:/models
+      - ${SINGING_DATA_DIR:-${HOME}/.local/share/singing-engine}:/data
+
+  breeze2:                                  # the voice explorer and voice maker; needs an NVIDIA card
+    build: ${VOICE_ENGINE_SRC:-https://github.com/martinbarnard/voice-exploration-engine.git#main}
+    image: boyo-breeze2
+    container_name: breeze2
+    restart: unless-stopped
+    user: "${BREEZE2_UID:-1000}:${BREEZE2_GID:-1000}"
+    ports:
+      - "${BREEZE2_BIND:-127.0.0.1}:${BREEZE2_PORT:-8000}:8000"      # its own compose file publishes to the network; set BREEZE2_BIND=0.0.0.0 for that
+    environment:
+      BREEZE2_CHECKPOINT: ${BREEZE2_CHECKPOINT:-int8-hybrid}
+      BREEZE2_DTYPE: ${BREEZE2_DTYPE:-auto}
+      BREEZE2_ATTENTION: ${BREEZE2_ATTENTION:-auto}
+      BREEZE2_DEVICE: ${BREEZE2_DEVICE:-cuda}
+      BREEZE2_IDLE_TIMEOUT: ${BREEZE2_IDLE_TIMEOUT:-60}
+      BREEZE2_DATA_DIR: /data
+      BREEZE2_PUBLIC_URL: http://localhost:${BREEZE2_PORT:-8000}
+      BREEZE2_MCP_ALLOWED_HOSTS: ${BREEZE2_MCP_ALLOWED_HOSTS:-}
+      BREEZE2_HOST_DATA_DIR: ${BREEZE2_DATA_DIR:-${HOME}/.local/share/breeze2}
+    volumes:
+      - /etc/localtime:/etc/localtime:ro
+      - ${BREEZE2_MODEL_DIR:-~/.cache/breezetts2}:/models
+      - ${BREEZE2_CACHE_DIR:-~/.cache/boyo-breeze2-docker}:/tmp/.triton
+      - ${BREEZE2_DATA_DIR:-${HOME}/.local/share/breeze2}:/data
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: all
+              capabilities: [gpu]

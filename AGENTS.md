@@ -7,6 +7,10 @@ export worker page (`export.html`), a command-line tool (`steer.py`) and a Node 
 - Run: `python3 install.py`, then `python3 server.py`. Tests: `python3 -m unittest discover -s tests` and `node check.mjs`.
 - Do not copy Strudel source into this repository; it stays an npm dependency. The project is AGPL-3.0-or-later.
 - Do not commit `sessions/`, `exports/` or `node_modules/`.
+- `up.py` (standard library, same file on every system) starts the engines with `compose.yaml` and then the server
+  on the machine itself, so the signed-in `claude` is used and no login goes into a container. Bandleader itself
+  has no container. `compose.yaml` builds the engines from their own repositories and repeats
+  their compose settings; keep those in step with each engine's `docker-compose.yml`, and copy none of their files here.
 - The server must stay bound to 127.0.0.1. It runs model-written JavaScript; see "Risks" in the README before
   widening anything.
 - Piece code is only ever evaluated through `node --permission` (see `NODE` in `server.py`). Do not add a path that

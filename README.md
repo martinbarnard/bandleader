@@ -67,6 +67,32 @@ macOS and Windows. **It has only been run on Linux.**
 
 Set `BANDLEADER_PORT` to use another port.
 
+### One stack
+
+`python3 up.py` brings up everything: the singing engine and the voice explorer in Docker, then Bandleader itself
+(see [The programs it works with](#the-programs-it-works-with)). It is the same file on Linux, macOS and Windows.
+
+```bash
+python3 install.py
+python3 up.py               # on Windows: python up.py
+```
+
+- **Bandleader runs on the machine, not in a container.** It uses the `claude` and `lms` commands you are already
+  signed in to, so no key or login is handed to anything.
+- **The engines run in Docker** (`compose.yaml`), built from their own repositories; nothing of theirs is kept here.
+  They are reachable from this machine only, keep running after Bandleader stops and come back after a restart.
+  `python3 up.py down` stops them.
+- An engine that already answers on its port is used as it is and left alone. Models and voices live in the folders
+  each engine's README names, so voices made before are found.
+- `singer.json` is written if there is none, which switches singing on.
+- The voice explorer needs an NVIDIA card and `nvidia-container-toolkit`, and is left out without one (or with
+  `--no-voices`). Without Docker, Bandleader starts without singing.
+- Other options: `--no-open`, `--build` (rebuild the engines), `--engines` (start them and stop there).
+
+**Only the Linux path has been run**, and there only with both engines already up; building the engines from their
+repositories through this file has not been run yet. The singing engine's image is built for Intel and AMD
+processors, so on an Apple Silicon Mac it would run translated and slowly.
+
 ## Choosing the model
 
 The dropdown next to Send lists the available drivers.
