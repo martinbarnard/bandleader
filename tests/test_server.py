@@ -20,6 +20,28 @@ class Helpers(unittest.TestCase):
         self.assertEqual(S.total_bars(CODE), 12)
         self.assertEqual(S.total_bars('s("bd")'), 0)
 
+    def test_library_lists_what_each_piece_was_made_from(self):
+        import json, tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            sess = Path(tmp)
+            (sess / 'tune-1').mkdir(); (sess / 'bare').mkdir(); (sess / 'odd').mkdir()
+            (sess / 'odd' / 'meta.json').write_text(json.dumps({'spec': 'x', 'versions': [{'id': 1, 'time': 'soon'}, 3]}))
+            (sess / 'tune-1' / 'meta.json').write_text(json.dumps({'head': 1, 'spec': {'genre': 'dub', 'theme': 'rain', 'bpm': None}, 'versions': [
+                {'id': 1, 'parent': 0, 'prompt': 'new tune: dub', 'time': 100.0}, {'id': 2, 'parent': 1, 'prompt': 'more bass', 'time': 250.0}]}))
+            rows = {r['name']: r for r in S.library(sess)}
+        self.assertEqual((rows['tune-1']['genre'], rows['tune-1']['theme'], rows['tune-1']['bpm']), ('dub', 'rain', None))
+        self.assertEqual((rows['tune-1']['made'], rows['tune-1']['changed'], rows['tune-1']['versions']), (100.0, 250.0, 2))
+        self.assertEqual(rows['tune-1']['last'], 'new tune: dub')        # the version that plays, not the newest
+        self.assertEqual((rows['odd']['versions'], rows['odd']['made'], rows['odd']['genre']), (1, None, ''))
+        self.assertEqual((rows['bare']['versions'], rows['bare']['made'], rows['bare']['genre']), (0, None, ''))
+
+    def test_takes_of_one_voice_are_told_apart(self):
+        import sing
+        cards = [{'id': 'b', 'name': 'Husky Hush', 'created': '2026-12-21T20:30:08'}, {'id': 'a', 'name': 'Husky Hush', 'created': '2026-12-21T15:46:12'},
+                 {'id': 'c', 'name': 'Santa', 'note': 'jolly'}, {'id': 'd', 'name': 'husky hush', 'created': '2026-12-22T09:00:00'}]
+        self.assertEqual([(v['id'], v['name']) for v in sing.named(cards)],
+                         [('b', 'Husky Hush (1)'), ('a', 'Husky Hush'), ('c', 'Santa (jolly)'), ('d', 'husky hush (2)')])
+
     def test_ranges(self):
         self.assertEqual(S.ranges([2, 3, 4, 9]), '2-4, 9')
         self.assertEqual(S.ranges([7]), '7')

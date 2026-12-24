@@ -4,111 +4,251 @@
 <meta charset="utf-8">
 <title>Bandleader</title>
 <style>
-  :root { --label: 190px; }
-  body { font: 15px/1.4 system-ui, sans-serif; margin: 1.2rem; background: #16181c; color: #e6e6e6; }
-  button, select { font: inherit; padding: .35rem .7rem; background: #2a2e36; color: inherit; border: 1px solid #454b57; border-radius: 4px; cursor: pointer; }
-  button.on { background: #3d6fd6; border-color: #3d6fd6; }
+  :root {
+    --label: 170px; --rail: 52px;
+    --ground: #0d0d0c; --well: #080808; --panel: #171715; --panel-hi: #22211e; --line: #2e2d29; --line-hi: #4a4842;
+    --ink: #ecebe4; --ink-rgb: 236 235 228; --dim: #98968c; --faint: #6b6961;
+    --accent: #f2b33d; --accent-ink: #1a1204; --accent-wash: #2c220c; --ok: #8fc98a; --bad: #e5605a; --side: #b9a2ea;
+    --sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+    --mono: "Geist Mono", ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body { font: 13px/1.4 var(--mono); margin: 0; background: var(--ground); color: var(--ink); }
+  #app { padding: 0 24px 40px; margin-right: var(--rail); min-width: 900px; }
+  button, select, input, textarea { font: inherit; color: inherit; }
+  button, select { height: 28px; padding: 0 12px; background: var(--panel); border: 1px solid var(--line-hi); border-radius: 4px; cursor: pointer; font-size: 11.5px; letter-spacing: .02em; white-space: nowrap; }
+  select { background: var(--well); padding: 0 8px; max-width: 100%; }
+  button:hover { background: var(--panel-hi); }
+  button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); font-weight: 600; }
+  button.primary:hover { filter: brightness(1.08); }
+  button.ghost { border-color: transparent; background: transparent; color: var(--dim); }
+  button.ghost:hover { color: var(--ink); background: var(--panel-hi); }
+  button.on { background: var(--ink); border-color: var(--ink); color: var(--ground); }
+  button.primary.on { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
   button:disabled { opacity: .4; cursor: default; }
-  #now { font-size: 1.6rem; margin: .8rem 0 .3rem; font-variant-numeric: tabular-nums; }
-  #now b { color: #ffcf5c; }
-  .lane { margin-left: var(--label); }
-  #bar { width: 100%; margin: 0; }
-  #sections { display: flex; margin: .3rem 0 .2rem var(--label); }
-  #sections button { flex-grow: 1; min-width: 0; padding: .3rem .1rem; border-radius: 0; overflow: hidden; white-space: nowrap; font-size: 12px; }
-  #grid { position: relative; user-select: none; margin-bottom: .4rem; }
-  #grid .row { display: flex; align-items: stretch; height: 20px; margin-bottom: 2px; }
-  #grid .label { width: var(--label); flex: none; display: flex; align-items: center; gap: .25rem; font-size: 12.5px; white-space: nowrap; overflow: hidden; }
-  #grid .label .name { cursor: pointer; overflow: hidden; text-overflow: ellipsis; flex: 1; }
-  #grid .label .name:hover { color: #ffcf5c; }
-  #grid .label button { padding: 0 .3rem; font-size: 11px; line-height: 16px; }
-  #grid .label button.on { background: #b45309; border-color: #b45309; }
-  #grid .row.off .cells { opacity: .3; }
-  #grid .cells { flex: 1; display: flex; background: #0f1114; }
-  #grid .c { flex: 1; min-width: 0; cursor: pointer; border-left: 1px solid transparent; }
-  #grid .c.s { border-left-color: #454b57; }
-  #grid .c.sel { outline: 2px solid #4ade80; outline-offset: -2px; background-color: #1f5133 !important; }
-  #grid .c:hover { filter: brightness(1.6); }
-  #playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: #ffcf5c; pointer-events: none; }
-  .cols { display: flex; gap: 2rem; flex-wrap: wrap; align-items: flex-start; }
-  table { border-collapse: collapse; margin: .6rem 0; }
-  td, th { padding: .1rem .8rem .1rem 0; text-align: left; font-variant-numeric: tabular-nums; vertical-align: top; }
-  th { color: #9aa3b2; font-weight: normal; }
-  #sounding { table-layout: fixed; width: 640px; }
-  #sounding th { white-space: nowrap; }
-  #sounding td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 1.4em; }
-  #sounding tr.idle td { color: #555c69; }
-  #versions tr.head td { color: #ffcf5c; }
-  #versions tr { cursor: pointer; }
-  #versions tr:hover td { background: #22262d; }
-  pre { background: #0f1114; padding: .6rem; overflow: auto; max-height: 45vh; font-size: 12.5px; }
-  pre span.n { color: #6b7280; user-select: none; }
-  pre span.hit { background: #4a3d12; }
-  pre span.chg { box-shadow: inset 3px 0 0 #4ade80; background: #12301d; }
-  pre span.chg.hit { background: #3d4a12; }
-  #err { color: #ff7b7b; white-space: pre-wrap; }
-  .dim { color: #9aa3b2; }
-  #ask { display: flex; gap: .5rem; margin: .6rem 0 .3rem; }
-  #ask input { flex: 1; font: inherit; padding: .45rem .6rem; background: #0f1114; color: inherit; border: 1px solid #454b57; border-radius: 4px; }
-  #requests div { margin: .25rem 0; }
-  #requests .working, #exported .working { color: #ffcf5c; }
-  #newform { display: none; gap: .5rem; flex-wrap: wrap; margin: .6rem 0; padding: .6rem; background: #1d2026; border-radius: 4px; }
+  input:not([type=checkbox]), textarea { background: var(--well); border: 1px solid var(--line-hi); border-radius: 4px; padding: .35rem .5rem; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .dim { color: var(--dim); } .faint { color: var(--faint); } .bad { color: var(--bad); } .ok { color: var(--ok); }
+  .grow { flex: 1; }
+  a { color: var(--dim); }
+  h3 { font-size: 11.5px; font-weight: normal; letter-spacing: .12em; text-transform: uppercase; margin: 0; white-space: nowrap; }
+  .phead { display: flex; align-items: center; gap: 10px; min-height: 32px; font-size: 11.5px; }
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 4px; padding: 12px 14px 14px; min-width: 0; }
+  .chip { display: inline-flex; align-items: center; gap: 6px; height: 20px; padding: 0 8px 0 6px; border: 1px solid currentColor; border-radius: 999px; font-size: 10px; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+  .chip i, .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: currentColor; }
+  .flag { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; margin-left: 6px; border-radius: 2px; font-size: 10px; letter-spacing: .04em; white-space: nowrap; color: var(--dim); background: var(--panel-hi); }
+  .flag.bad { color: var(--ground); background: var(--bad); font-weight: 600; }
+
+  /* top bar, new tune, messages */
+  .top { display: flex; align-items: center; gap: 8px; min-height: 56px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line); }
+  .brand { font-size: 15px; letter-spacing: .14em; text-transform: uppercase; margin-right: 12px; }
+  .sep { width: 1px; height: 20px; background: var(--line-hi); margin: 0 6px; }
+  .check { color: var(--dim); font-size: 11.5px; display: inline-flex; align-items: center; gap: 4px; cursor: pointer; white-space: nowrap; }
+  #status, #exported, #sheet { font-size: 11.5px; }
+  #exported .working, #requests .working { color: var(--accent); }
+  #newform { display: none; gap: .5rem; flex-wrap: wrap; align-items: center; margin: 12px 0 0; padding: 12px; background: var(--panel); border: 1px solid var(--line); border-radius: 4px; }
   #newform.open { display: flex; }
-  #newform select { font: inherit; padding: .3rem; }
-  #newform input { font: inherit; padding: .35rem .5rem; background: #0f1114; color: inherit; border: 1px solid #454b57; border-radius: 4px; }
-  #about { margin: .4rem 0 .2rem; min-height: 1.4em; }
-  #lyrics { margin: .4rem 0; columns: 2 22rem; column-gap: 2rem; }
-  #lyrics:empty { display: none; }
-  #lyrics .lyb { break-inside: avoid; margin-bottom: .6rem; }
-  #lyrics .lyl.on { color: #4ade80; font-weight: 600; }
-  #lyrics .lyp { color: #ff7b7b; column-span: all; }
-  #lyrics .lyn { color: #ffcf5c; column-span: all; }
-  #singer, #cast, #who, #nvmsg { margin: .4rem 0; font-size: 13px; }
-  .pill { display: inline-block; padding: 0 .5rem; margin: 0 .3rem; border: 1px solid #d9a441; border-radius: 1rem; color: #d9a441; font-size: 12px; white-space: nowrap; }
-  .pill.bad { border-color: #e06c75; color: #e06c75; }
+  #approvals div { margin: 12px 0 0; padding: 10px 12px; background: var(--accent-wash); border: 1px solid var(--accent); border-radius: 4px; font-family: var(--sans); }
+  #err { color: var(--bad); white-space: pre-wrap; }
+  #err:not(:empty) { margin-top: 12px; }
+
+  /* where we are */
+  #now { display: flex; align-items: baseline; gap: 24px; min-height: 78px; padding-top: 18px; white-space: nowrap; font-variant-numeric: tabular-nums; overflow: hidden; }
+  #now .sec { font-size: 34px; font-weight: 500; color: var(--accent); letter-spacing: -.01em; }
+  #now .big { font-size: 22px; } #now .big i { font-style: normal; color: var(--faint); }
+  #now .small { font-size: 11.5px; }
+
+  /* sequencer beside code */
+  #work { display: flex; gap: 16px; align-items: stretch; }
+  .seq { flex: 1; min-width: 0; }
+  .codep { width: 34%; max-width: 560px; min-width: 300px; flex: none; display: flex; flex-direction: column; }
+  #work.nocode .codep { display: none; }
+  #tl { position: relative; padding-top: 20px; user-select: none; }
+  .row { display: flex; align-items: stretch; height: 20px; margin-bottom: 2px; }
+  .row .label { width: var(--label); flex: none; display: flex; align-items: center; gap: 4px; font-size: 11.5px; white-space: nowrap; overflow: hidden; padding-right: 8px; }
+  .row .label .name { cursor: pointer; overflow: hidden; text-overflow: ellipsis; flex: 1; margin-left: 4px; font-weight: 500; }
+  .row .label .name .dim { font-weight: 400; color: var(--faint); margin-left: 2px; }
+  #grid .label .name:hover { color: var(--accent); }
+  .row .label button { width: 16px; height: 16px; padding: 0; font-size: 9px; line-height: 14px; border-radius: 2px; color: var(--dim); flex: none; }
+  .row .label button.on { background: var(--ink); border-color: var(--ink); color: var(--ground); }
+  .row.ruler { height: 47px; margin-bottom: 0; }
+  .row.ruler .label { align-items: flex-end; padding-bottom: 4px; font-size: 10px; color: var(--faint); }
+  #sections { flex: 1; display: flex; background: var(--panel); min-width: 0; }
+  #sections div { min-width: 0; box-shadow: inset 1px 0 0 var(--line-hi); padding: 3px 0 3px 5px; font-size: 10px; white-space: nowrap; overflow: hidden; cursor: pointer; }
+  #sections div u { display: block; text-decoration: none; color: var(--faint); }
+  #sections div span { display: block; color: var(--dim); letter-spacing: .04em; }
+  #sections div:hover span { color: var(--ink); }
+  #sections div.on { background: var(--accent-wash); } #sections div.on span { color: var(--accent); }
+  .row.scrubrow { height: 12px; margin-bottom: 6px; }
+  #scrub { flex: 1; display: flex; border-top: 1px solid var(--line-hi); cursor: ew-resize; touch-action: none; }
+  #scrub i { flex: 1; box-shadow: inset 1px 0 0 var(--line); height: 5px; } #scrub i.s { box-shadow: inset 1px 0 0 var(--dim); height: 9px; }
+  .row.lyrow { height: 26px; margin-bottom: 6px; }
+  #lylane { flex: 1; display: flex; background: var(--well); min-width: 0; }
+  #lylane .gap.s, #lylane .ln.s { box-shadow: inset 1px 0 0 var(--line-hi); }
+  #lylane .ln { min-width: 0; display: flex; flex-direction: column; padding: 2px 1px 3px 2px; cursor: pointer; overflow: hidden; }
+  #lylane .ln span { font: 9.5px/11px var(--sans); height: 11px; color: var(--dim); overflow: hidden; white-space: nowrap; }
+  #lylane .ln.on span { color: var(--accent); }
+  #lylane .ln .bars { flex: 1; display: flex; min-height: 0; margin-right: 2px; }
+  #lylane em { flex: 1; display: flex; flex-direction: column; gap: 1px; } #lylane em i { flex: 1; border-radius: 1px; }
+  #lylane .ln:hover em { filter: brightness(1.25); }
+  #grid .row.off .cells { opacity: .28; } #grid .row.off .name { color: var(--faint); }
+  #grid .cells { flex: 1; display: flex; background: var(--well); min-width: 0; }
+  #grid .c { flex: 1; min-width: 0; cursor: pointer; border-left: 1px solid transparent; background: rgb(var(--ink-rgb) / var(--a, 0)); }
+  #grid .c.s { border-left-color: var(--line-hi); }
+  #grid .c.sel { background: color-mix(in srgb, var(--ok) 55%, transparent); box-shadow: inset 0 0 0 1px var(--ok); }
+  #grid .c:hover { filter: brightness(1.5); box-shadow: inset 0 0 0 1px var(--dim); }
+  #playhead { position: absolute; top: 0; bottom: 0; width: 2px; background: var(--accent); pointer-events: none; }
+  #phflag { position: absolute; top: 0; left: 0; height: 18px; padding: 0 6px; background: var(--accent); color: var(--accent-ink); font-size: 10px; font-weight: 600; line-height: 18px; white-space: nowrap; border-radius: 0 2px 2px 0; font-variant-numeric: tabular-nums; }
+  #playhead.late #phflag { left: auto; right: 0; border-radius: 2px 0 0 2px; }
+  /* the playing section, bar by bar */
+  #strip { display: flex; margin-top: 8px; }
+  #strip .label { width: var(--label); flex: none; display: flex; flex-direction: column; gap: 6px; padding: 8px 8px 0 0; align-items: flex-start; }
+  #strip .label .faint { font-size: 10px; }
+  #strip .label b { font-weight: normal; color: var(--accent); font-size: 10px; letter-spacing: .1em; text-transform: uppercase; white-space: nowrap; }
+  #strip .bars { flex: 1; display: grid; gap: 2px; min-width: 0; }
+  #strip .b { background: var(--panel); border-top: 2px solid var(--line-hi); padding: 6px 8px 8px; min-width: 0; cursor: pointer; display: flex; flex-direction: column; }
+  #strip .b u { text-decoration: none; font-size: 10px; color: var(--faint); }
+  #strip .b p { margin: 4px 0 6px; font: 13px/17px var(--sans); min-height: 51px; overflow-wrap: break-word; flex: 1; }
+  #strip .b div { display: flex; gap: 2px; height: 3px; } #strip .b div i { flex: 1; }
+  #strip .b.on { background: var(--accent-wash); border-top-color: var(--accent); } #strip .b.on p { color: var(--accent); }
+  #about { margin: 10px 0 0; min-height: 1.4em; font-size: 11.5px; }
+  #about button { height: 20px; padding: 0 .5rem; font-size: 11px; }
+  #about b { color: var(--ok); font-weight: 500; }
+  #ask { display: flex; gap: 8px; margin: 10px 0 0; align-items: center; }
+  #ask input { flex: 1; height: 36px; padding: 0 12px; font: 15px var(--sans); min-width: 0; }
+  #ask select { width: 170px; } #ask button { height: 36px; }
+  #requests { font-family: var(--sans); }
+  #requests div { margin: 10px 0 0; } #requests b { font-weight: 500; } #requests .dim, #requests .working { font: 11.5px var(--mono); }
+  #codehead { letter-spacing: .12em; }
+  #codenote { color: var(--faint); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  pre { flex: 1 1 0; height: 0; min-height: 340px; margin: 0; background: var(--well); border: 1px solid var(--line); border-radius: 4px; padding: 10px 0; overflow: auto; font: 11.5px/19px var(--mono); color: var(--dim); }
+  pre > span { display: inline-block; min-width: 100%; padding: 0 10px 0 8px; }
+  pre span.n { color: var(--faint); user-select: none; }
+  pre span.hit { background: var(--accent-wash); color: var(--ink); box-shadow: inset 2px 0 0 var(--accent); }
+  pre span.chg { background: color-mix(in srgb, var(--ok) 12%, transparent); color: var(--ink); box-shadow: inset 2px 0 0 var(--ok); }
+  pre span.chg.hit { background: color-mix(in srgb, var(--accent) 22%, transparent); }
+
+  /* sounding now, packs */
+  .below { display: flex; gap: 32px; flex-wrap: wrap; align-items: flex-start; margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
+  .below > section:first-child { flex: 3 1 560px; min-width: 0; } #packs { flex: 2 1 320px; min-width: 0; font-size: 11.5px; }
+  table { border-collapse: collapse; margin: 10px 0 0; }
+  td, th { padding: 2px 16px 3px 0; text-align: left; font-variant-numeric: tabular-nums; vertical-align: top; font-size: 11.5px; }
+  th { color: var(--faint); font-weight: normal; font-size: 10px; letter-spacing: .08em; text-transform: uppercase; }
+  #sounding { table-layout: fixed; width: 100%; max-width: 760px; }
+  #sounding td { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; height: 1.6em; }
+  #sounding tr.idle td { color: var(--faint); }
+  #sounding tr:not(.idle) td:first-child { color: var(--accent); }
+  #packs .line { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; align-items: center; }
+  #packref { flex: 1; min-width: 12rem; height: 28px; }
+  #packlist { color: var(--dim); } #packmsg { display: block; margin-top: 8px; }
+  #packfound div { margin: 6px 0; font-family: var(--sans); } #packfound button { height: 22px; padding: 0 .5rem; }
+
+  /* lyrics and voices */
+  #lysec { margin-top: 28px; padding-top: 20px; border-top: 1px solid var(--line); }
+  .lygrid { display: flex; gap: 16px; align-items: flex-start; margin-top: 12px; flex-wrap: wrap; }
+  .lygrid > div:first-child { flex: 3 1 560px; min-width: 0; } .voices { flex: 1 1 340px; min-width: 0; display: flex; flex-direction: column; gap: 12px; }
+  #lyrics { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 26rem), 1fr)); gap: 12px; }
+  #lyrics .lyb.on { border-color: var(--accent); } #lyrics .lyb.on .lyh { color: var(--accent); }
+  .lyhd { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; flex-wrap: wrap; }
+  .lyhd .faint { font-size: 10px; }
+  #lyrics .lyh { cursor: pointer; letter-spacing: .1em; text-transform: uppercase; font-size: 11.5px; } #lyrics .lyh:hover { color: var(--accent); }
+  #lyrics .lyl { display: flex; flex-wrap: wrap; align-items: baseline; font: 15px/26px var(--sans); padding-left: 10px; border-left: 3px solid; border-image: var(--who) 1; }
+  #lyrics .lyl.on { background: var(--accent-wash); } #lyrics .lyl.on .lyc { color: var(--accent); }
+  #lyrics .lyc { cursor: pointer; padding: 0 7px; user-select: none; border-right: 1px solid var(--line-hi); }
+  #lyrics .lyl .lyc:last-child { border-right: 0; }
+  #lyrics .lyc:hover { background: var(--panel-hi); }
+  #lyrics .lyc.sel { background: color-mix(in srgb, var(--ok) 22%, transparent); box-shadow: inset 0 0 0 1px var(--ok); }
+  #lyrics .lyw { font: 500 10px var(--mono); letter-spacing: .06em; text-transform: uppercase; margin: 0 2px 0 6px; }
+  #lyrics .lyl .lyw:first-child { margin-left: 0; }
+  #lyrics .lyp, #lyrics .lyn { grid-column: 1 / -1; font-size: 11.5px; } #lyrics .lyp { color: var(--bad); } #lyrics .lyn { color: var(--dim); }
+  #who { margin-top: 12px; padding: 8px 10px; background: var(--well); border: 1px solid var(--ok); border-radius: 4px; font-size: 11.5px; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+  #who.idle { border-color: transparent; background: none; padding-left: 0; }
+  #who q { quotes: none; font: 13px var(--sans); color: var(--ink); }
+  #who button { height: 22px; padding: 0 8px; border-radius: 999px; display: inline-flex; align-items: center; gap: 5px; }
+  #who button.on { background: var(--panel-hi); border-color: currentColor; box-shadow: 0 0 0 1px currentColor; }
+  #who #whogo { border-radius: 4px; } #who input { width: 11rem; height: 22px; padding: 0 6px; }
+  .cardhd { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 11.5px; } .cardhd b { font-weight: normal; letter-spacing: .1em; text-transform: uppercase; }
+  .castrow { display: grid; grid-template-columns: 96px 1fr auto; gap: 8px; align-items: center; margin-top: 8px; }
+  .castrow .vs { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; min-width: 0; }
+  .castrow select { width: 9.5rem; color: var(--dim); } .castrow .chip { justify-self: start; max-width: 96px; overflow: hidden; }
+  .vchip { border: 1px solid var(--line-hi); border-radius: 4px; padding: 2px 6px; white-space: nowrap; font-size: 11.5px; background: var(--well); }
+  .vchip a { color: var(--bad); text-decoration: none; margin-left: 4px; }
+  .pill { display: inline-block; padding: 0 .5rem; border: 1px solid var(--accent); border-radius: 1rem; color: var(--accent); font-size: 11px; white-space: nowrap; }
+  .pill.bad { border-color: var(--bad); color: var(--bad); }
   .spin { display: inline-block; width: .7em; height: .7em; margin-right: .35em; vertical-align: -.05em; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; animation: spin .9s linear infinite; }
   @keyframes spin { to { transform: rotate(360deg); } }
   @media (prefers-reduced-motion: reduce) { .spin { animation-duration: 4s; } }
-  #cast .chip { border: 1px solid #555; border-radius: 9px; padding: 0 .45em; margin-right: .3em; white-space: nowrap; }
-  #cast .chip a { color: #e88; text-decoration: none; }
-  #cast div { margin: .2rem 0; }
-  #cast .dot, #who .dot { display: inline-block; width: .7em; height: .7em; border-radius: 50%; margin-right: .3em; }
-  #sheet { color: #8ab4f8; font-size: 13px; }
-  #lyrics .lyc { cursor: pointer; padding: 0 2px; border-radius: 3px; user-select: none; }
-  #lyrics .lyc:hover, #lyrics .lyh:hover { background: #232c3b; }
-  #lyrics .lyc.sel { background: #2f4468; }
-  #lyrics .lyh { cursor: pointer; }
-  #lyrics .lyw { font-size: 11px; font-weight: 600; margin-right: .25em; }
-  #who { border: 1px solid #3a4558; border-radius: 6px; padding: .4rem .6rem; }
-  #who.idle { border-color: transparent; padding-left: 0; }
-  #who button.on { outline: 2px solid #8ab4f8; }
-  #who input { width: 11rem; }
-  #nvdlg { background: #171b22; color: inherit; border: 1px solid #3a4558; border-radius: 8px; width: min(34rem, 90vw); }
-  #nvdlg::backdrop { background: rgba(0, 0, 0, .55); }
-  #nvdlg label { display: block; margin: .5rem 0; font-size: 13px; }
-  #nvdlg input, #nvdlg textarea { display: block; width: 100%; box-sizing: border-box; margin-top: .2rem; }
-  #nvdlg h3 { margin: 0 0 .4rem; }
-  #singmsg.bad { color: #ff7b7b; }
-  #packs { margin: .5rem 0; font-size: 13px; }
-  #approvals div { margin: .5rem 0; padding: .5rem .7rem; background: #3a3214; border: 1px solid #ffcf5c; border-radius: 4px; }
-  #packfound div { margin: .2rem 0; }
-  #packfound button { padding: 0 .5rem; font-size: 12px; }
-  #about button { padding: 0 .4rem; font-size: 12px; }
-  h3 { font-size: 13px; font-weight: normal; color: #9aa3b2; margin: .8rem 0 0; text-transform: uppercase; letter-spacing: .05em; }
+  #singer .f { display: grid; grid-template-columns: 96px 1fr; gap: 8px; align-items: center; margin-top: 8px; font-size: 11.5px; color: var(--dim); }
+  #singer .go { display: flex; gap: 10px; align-items: center; margin-top: 14px; } #singmsg { font-size: 11.5px; } #nvmsg { font-size: 11.5px; }
+  #nvdlg { background: var(--panel); color: inherit; border: 1px solid var(--line-hi); border-radius: 6px; width: min(34rem, 90vw); }
+  #nvdlg::backdrop { background: rgba(0, 0, 0, .6); }
+  #nvdlg label { display: block; margin: .6rem 0; font-size: 11.5px; color: var(--dim); }
+  #nvdlg input, #nvdlg textarea { display: block; width: 100%; margin-top: .25rem; font: 13px var(--sans); color: var(--ink); }
+  #nvdlg h3 { margin: 0 0 .6rem; } #nvdlg p { font: 13px var(--sans); }
+
+  /* the tunes: a panel that opens from the left */
+  #pick { display: inline-flex; align-items: center; gap: 8px; max-width: 300px; background: var(--well); }
+  #pick span { overflow: hidden; text-overflow: ellipsis; } #pick svg { flex: none; color: var(--dim); }
+  #lib { position: fixed; left: 0; top: 0; bottom: 0; width: min(420px, 100vw); background: var(--panel); border-right: 1px solid var(--line-hi); box-shadow: 18px 0 40px rgba(0, 0, 0, .5); display: flex; flex-direction: column; z-index: 7; }
+  #lib .hd { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 16px 0 24px; border-bottom: 1px solid var(--line); flex: none; }
+  #lib .find { padding: 12px 16px 8px 24px; flex: none; }
+  #libq { width: 100%; height: 36px; padding: 0 12px; font: 15px var(--sans); }
+  #liblist { flex: 1; overflow-y: auto; min-height: 0; padding: 4px 8px 16px 12px; }
+  .tune { padding: 10px 12px; border-radius: 4px; cursor: pointer; box-shadow: inset 2px 0 0 transparent; }
+  .tune:hover, .tune.at { background: var(--panel-hi); }
+  .tune.on { background: var(--accent-wash); box-shadow: inset 2px 0 0 var(--accent); }
+  .tune .t { display: flex; align-items: baseline; gap: 8px; }
+  .tune .t b { font-weight: 500; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; } .tune.on .t b { color: var(--accent); }
+  .tune .t span { font-size: 10px; color: var(--faint); white-space: nowrap; }
+  .tune p { margin: 4px 0 0; font: 13px/17px var(--sans); color: var(--dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .tune small { display: block; margin-top: 4px; font-size: 10px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #liblist .none { padding: 16px 12px; color: var(--dim); font: 13px var(--sans); }
+
+  /* versions: a rail of dots, and the panel that opens from it */
+  #vrail { position: fixed; right: 0; top: 0; bottom: 0; width: var(--rail); border-left: 1px solid var(--line); background: var(--panel); display: flex; flex-direction: column; align-items: center; padding: 14px 0 10px; z-index: 6; }
+  #vopen { width: 30px; height: 30px; padding: 0; display: grid; place-items: center; }
+  #vrail .t { writing-mode: vertical-rl; font-size: 10px; letter-spacing: .16em; text-transform: uppercase; color: var(--dim); margin: 12px 0; }
+  #vdots { flex: 1; min-height: 0; overflow-y: auto; scrollbar-width: none; width: 100%; }
+  #vrail .n { font-size: 10px; color: var(--accent); margin-top: 8px; } #vrail .of { font-size: 10px; color: var(--faint); }
+  svg.vg { display: block; } svg.vg path { fill: none; stroke: var(--line-hi); stroke-width: 1.5; } svg.vg path.side { stroke: var(--side); }
+  svg.vg circle { fill: var(--ink); cursor: pointer; } svg.vg circle.side { fill: var(--side); } svg.vg circle.old { fill: var(--dim); }
+  svg.vg circle.head { fill: var(--accent); } svg.vg circle.ring { fill: none; stroke: var(--accent); pointer-events: none; }
+  svg.vg circle:hover { stroke: var(--ink); stroke-width: 2; }
+  #vpanel { position: fixed; right: var(--rail); top: 0; bottom: 0; width: min(400px, calc(100vw - var(--rail))); background: var(--panel); border-left: 1px solid var(--line-hi); box-shadow: -18px 0 40px rgba(0, 0, 0, .5); display: flex; flex-direction: column; z-index: 5; }
+  #vpanel .hd { display: flex; align-items: center; gap: 8px; height: 56px; padding: 0 16px; border-bottom: 1px solid var(--line); flex: none; }
+  #vpanel .bar { display: flex; align-items: center; gap: 8px; padding: 12px 16px; flex: none; font-size: 10px; color: var(--dim); }
+  #vpanel .bar i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+  #versions { position: relative; flex: 1; overflow-y: auto; min-height: 0; }
+  #versions svg { position: absolute; left: 0; top: 0; }
+  .vrow { height: 56px; margin-right: 12px; padding: 0 10px; border-radius: 4px; display: flex; align-items: center; gap: 8px; cursor: pointer; position: relative; }
+  .vrow:hover, .vrow.sel { background: var(--panel-hi); }
+  .vrow > div { min-width: 0; flex: 1; }
+  .vrow p { margin: 0 0 3px; font: 13px/17px var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .vrow small { font-size: 10px; color: var(--faint); white-space: nowrap; display: flex; gap: 8px; } .vrow small b { font-weight: 500; color: var(--dim); }
+  .vrow.side p { color: var(--dim); } .vrow.side small b { color: var(--side); }
+  .vrow.head { background: var(--accent-wash); box-shadow: inset 2px 0 0 var(--accent); } .vrow.head small b { color: var(--accent); }
+  .vrow button { display: none; flex: none; } .vrow.sel:not(.head) button { display: block; }
 </style>
 </head>
 <body>
-<div>
-  <select id="file"></select>
-  <button id="new">New tune</button>
-  <button id="play" title="play or pause (space bar)" style="min-width:4.2rem">Play</button>
+<div id="app">
+<header class="top">
+  <span class="brand">Bandleader</span>
+  <button id="pick" title="choose a tune"><span id="pickname">…</span><svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.4"><path d="M3.5 1.5L7 5 3.5 8.5"/></svg></button>
+  <select id="file" hidden></select>
+  <button id="new" class="ghost">New tune</button>
+  <span class="sep"></span>
+  <button id="play" class="primary" title="play or pause (space bar)" style="min-width:4.6rem">Play</button>
   <button id="stop">Stop</button>
-  <label><input type="checkbox" id="loop"> loop this section</label>
+  <label class="check"><input type="checkbox" id="loop"> loop this section</label>
+  <span class="grow"></span>
+  <span class="dim" id="status">loading…</span>
+  <span id="exported"></span>
+  <a id="sheet" href="#" hidden download title="the notes and syllables of every sung section as JSON (song-sheet/1): what a singing engine needs, without a voice">Song sheet</a>
   <select id="fmt" title="export format"><option>flac</option><option>mp3</option><option>ogg</option><option>wav</option></select>
   <button id="export">Export audio</button>
-  <a id="sheet" href="#" hidden download title="the notes and syllables of every sung section as JSON (song-sheet/1): what a singing engine needs, without a voice">Song sheet</a>
-  <span id="exported"></span>
-  <span class="dim" id="status">loading…</span>
-</div>
+</header>
 <form id="newform">
   <select id="n_load" title="fill the form from a saved prompt in the prompts folder"><option value="">load a prompt…</option></select>
   <input id="n_genre" placeholder="genre, e.g. dub techno" size="22" required>
@@ -116,23 +256,86 @@
   <input id="n_key" placeholder="key, e.g. F minor" size="12">
   <input id="n_minutes" type="number" min="0.5" max="8" step="0.5" value="3" style="width:4.5rem" title="length in minutes">
   <input id="n_theme" placeholder="theme or mood, in words" style="flex:1; min-width:16rem">
-  <button>Compose</button>
+  <button class="primary">Compose</button>
   <button type="button" id="n_save" title="save these fields as a prompt in the prompts folder">Save prompt</button>
   <span id="n_msg" class="dim"></span>
 </form>
+<div id="approvals"></div>
+<div id="err"></div>
 <div id="now">–</div>
-<div class="lane"><input id="bar" type="range" min="1" max="96" value="1" step="1"></div>
-<div id="sections"></div>
-<div id="grid"></div>
-<div id="about"></div>
-<div id="lyrics"></div>
-<div id="who" hidden></div>
-<div id="cast" hidden></div>
-<div id="singer" hidden><span class="dim" id="voicelabel">Voice:</span> <select id="voice" title="whose voice sings the lyrics, for every singer who has no voice of their own"></select>
-  <select id="octave" title="how high the voice sings the tune"><option value="auto">octave: to suit the voice</option><option value="1">an octave up</option><option value="0">as written</option><option value="-1">an octave down</option><option value="-2">two octaves down</option></select>
-  <button id="singgo" title="sing the lyrics to their tune and add the voices to the piece; takes several minutes">Sing</button>
-  <span id="singmsg" class="dim"></span></div>
-<div id="nvmsg" class="dim"></div>
+<div id="work">
+  <section class="seq">
+    <div class="phead"><h3>Sequencer</h3><span class="faint">drag the ruler to move; ← → step a bar</span><span class="grow"></span><button id="codetoggle" class="ghost" title="give the sequencer the whole width, or bring the code back beside it">Hide code</button></div>
+    <div id="tl">
+      <div class="row ruler"><div class="label">time · bar · section</div><div id="sections"></div></div>
+      <div class="row scrubrow"><div class="label"></div><div id="scrub" title="drag to move through the piece"></div></div>
+      <div class="row lyrow" id="lyrow" hidden><div class="label"><span class="name" style="margin-left:0;cursor:default;color:var(--dim)">lyrics <span class="dim">who sings</span></span></div><div id="lylane"></div></div>
+      <div id="grid"></div>
+      <div id="playhead"><span id="phflag"></span></div>
+    </div>
+    <div id="strip" hidden></div>
+    <div id="about"></div>
+    <form id="ask">
+      <input id="prompt" autocomplete="off" placeholder="Say what to change, in your own words: &quot;needs a different drum, more 80s, across the song&quot;">
+      <select id="driver" title="which model makes the change"><option value="claude">Claude (cloud)</option></select>
+      <button id="send" class="primary">Send</button>
+    </form>
+    <div id="requests"></div>
+  </section>
+  <section class="codep">
+    <div class="phead"><h3 id="codehead">Code</h3><span id="codenote"></span></div>
+    <pre id="code"></pre>
+  </section>
+</div>
+<div class="below">
+  <section>
+    <div class="phead"><h3>Sounding now</h3></div>
+    <table id="sounding"></table>
+  </section>
+  <section id="packs">
+    <div class="phead"><h3>Sample packs</h3></div>
+    <div id="packlist"></div>
+    <div class="line"><input id="packref" autocomplete="off" placeholder="github:user/repo, or words to search for"> <button id="packadd">Add pack</button> <button id="packfind" class="ghost" title="look on GitHub for sample packs matching these words">Search GitHub</button></div>
+    <span id="packmsg" class="dim"></span>
+    <div id="packfound"></div>
+  </section>
+</div>
+<section id="lysec" hidden>
+  <div class="phead"><h3>Lyrics and voices</h3><span class="faint" id="lynote"></span><span class="grow"></span><span id="lyflags"></span></div>
+  <div class="lygrid">
+    <div>
+      <div id="lyrics"></div>
+      <div id="who" hidden></div>
+    </div>
+    <div class="voices">
+      <div id="cast" class="card" hidden></div>
+      <div id="singer" class="card" hidden>
+        <div class="cardhd"><b>Sing</b></div>
+        <div class="f"><span id="voicelabel">voice</span><select id="voice" title="whose voice sings the lyrics, for every singer who has no voice of their own"></select></div>
+        <div class="f"><span>octave</span><select id="octave" title="how high the voice sings the tune"><option value="auto">to suit the voice</option><option value="1">an octave up</option><option value="0">as written</option><option value="-1">an octave down</option><option value="-2">two octaves down</option></select></div>
+        <div class="go"><button id="singgo" class="primary" title="sing the lyrics to their tune and add the voices to the piece; takes several minutes">Sing</button><span id="singmsg" class="dim"></span></div>
+      </div>
+      <div id="nvmsg" class="dim"></div>
+    </div>
+  </div>
+</section>
+</div>
+<aside id="lib" aria-label="tunes" hidden>
+  <div class="hd"><h3>Tunes</h3><span class="faint" id="libcount" style="font-size:11.5px"></span><span class="grow"></span><button id="libclose" class="ghost">Close</button></div>
+  <div class="find"><input id="libq" type="search" autocomplete="off" placeholder="Search by name, genre or what was asked for"></div>
+  <div id="liblist"></div>
+</aside>
+<aside id="vrail" aria-label="versions">
+  <button id="vopen" class="ghost" title="open the versions"><svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.3"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M10 2.5v11M7 6L5 8l2 2"/></svg></button>
+  <span class="t">Versions</span>
+  <div id="vdots"></div>
+  <span class="n" id="vnow"></span><span class="of" id="vof"></span>
+</aside>
+<aside id="vpanel" hidden>
+  <div class="hd"><h3>Versions</h3><span class="faint" id="vcount" style="font-size:11.5px"></span><span class="grow"></span><button id="vclose" class="ghost">Close</button></div>
+  <div class="bar"><button id="undo" title="back to the version this one was made from">Undo</button><button id="redo" title="forward to the newest version made from this one">Redo</button><span class="grow"></span><span><i style="background:var(--accent)"></i>playing</span><span><i style="background:var(--side)"></i>side branch</span></div>
+  <div id="versions"></div>
+</aside>
 <dialog id="nvdlg"><form method="dialog">
   <h3>Make a new voice<span id="nvfor"></span></h3>
   <label>Name<input id="nvname" maxlength="60" placeholder="e.g. Santa"></label>
@@ -140,32 +343,8 @@
   <label>A line for it to say<textarea id="nvline" rows="2" maxlength="300" placeholder="plain words; a line it will sing works best"></textarea></label>
   <p class="dim">It takes a minute or two. The first take is used as it comes; listen to it in the voice explorer, where a better one can be picked.</p>
   <p class="bad" id="nverr"></p>
-  <button id="nvgo" value="go">Make the voice</button> <button value="cancel">Cancel</button>
+  <button id="nvgo" class="primary" value="go">Make the voice</button> <button value="cancel">Cancel</button>
 </form></dialog>
-<form id="ask">
-  <input id="prompt" autocomplete="off" placeholder="Say what to change, in your own words: &quot;needs a different drum, more 80s, across the song&quot;">
-  <select id="driver" title="which model makes the change"><option value="claude">Claude (cloud)</option></select>
-  <button id="send">Send</button>
-</form>
-<div id="requests"></div>
-<div id="approvals"></div>
-<div id="packs"><span class="dim">Sample packs:</span> <span id="packlist"></span>
-  <input id="packref" autocomplete="off" placeholder="github:user/repo, or words to search for" style="width:20rem"> <button id="packadd">Add pack</button> <button id="packfind" title="look on GitHub for sample packs matching these words">Search GitHub</button>
-  <span id="packmsg" class="dim"></span>
-  <div id="packfound"></div></div>
-<div id="err"></div>
-<div class="cols">
-  <div>
-    <h3>Sounding now</h3>
-    <table id="sounding"></table>
-  </div>
-  <div>
-    <h3>Versions <button id="undo">Undo</button> <button id="redo">Redo</button></h3>
-    <table id="versions"></table>
-  </div>
-</div>
-<h3 id="codehead">Code</h3>
-<pre id="code"></pre>
 
 <script type="module">
 import { initStrudel, samples, getAudioContext, loadBuffer } from './node_modules/@strudel/web/dist/index.mjs';
@@ -262,15 +441,17 @@ function setCode(text, v, firstLoad) {
     sections.push({ name: m[2], from: at, bars: Number(m[1]) }); at += Number(m[1]);
   }
   total = at || 1;
-  $('bar').max = total;
   $('sections').innerHTML = '';
   for (const s of sections) {
-    const b = document.createElement('button');
-    b.textContent = s.name; b.title = `${s.name}: bars ${s.from + 1} to ${s.from + s.bars}`;
-    b.style.flexBasis = (100 * s.bars / total) + '%';
+    const b = document.createElement('div');
+    b.innerHTML = `<u>${fmt(s.from * 240 / bpm)}</u><u>bar ${s.from + 1}</u><span>${esc(s.name)}</span>`;
+    b.title = `${s.name}: bars ${s.from + 1} to ${s.from + s.bars}, from ${fmt(s.from * 240 / bpm)}`;
+    b.style.flex = `0 0 ${100 * s.bars / total}%`;
     b.onclick = () => seek(s.from);
     s.button = b; $('sections').append(b);
   }
+  const heads = new Set(sections.map((x) => x.from));
+  $('scrub').innerHTML = Array.from({ length: total }, (_, b) => `<i${heads.has(b) ? ' class="s"' : ''}></i>`).join('');
   let changed = 0, first = 0;
   $('code').innerHTML = codeLines.map((l, i) => {
     const isNew = !firstLoad && l.trim() && !before.has(l);
@@ -279,7 +460,8 @@ function setCode(text, v, firstLoad) {
   }).join('\n');
   const now = new Set(codeLines);
   const gone = firstLoad ? 0 : [...before].filter((l) => l.trim() && !now.has(l)).length;
-  $('codehead').textContent = `Code, version ${v}` + (firstLoad ? '' : `: ${changed} line${changed === 1 ? '' : 's'} new or changed (green), ${gone} removed`);
+  $('codehead').textContent = 'Code';
+  $('codenote').textContent = `version ${v}` + (firstLoad ? '' : ` · ${changed} line${changed === 1 ? '' : 's'} new or changed (green), ${gone} removed`);
   if (first) document.getElementById('L' + first).scrollIntoView({ block: 'nearest' });
 }
 
@@ -310,9 +492,10 @@ function buildGrid() {
       + `<span class="name" title="${esc(sounds)}, code lines ${[...p.lines].join(', ')}. Click to mark the whole part.">${esc(p.key)}`
       + (sounds !== p.key ? ` <span class="dim">${esc(sounds)}</span>` : '') + '</span></div><div class="cells">'
       + p.bars.map((n, b) => `<div class="c${starts.has(b) ? ' s' : ''}${marks.get(p.key)?.has(b) ? ' sel' : ''}" data-b="${b}"`
-        + (n ? ` style="background-color: rgba(96,165,250,${(0.25 + 0.75 * n / max).toFixed(2)})"` : '') + '></div>').join('')
+        + (n ? ` style="--a:${(0.16 + 0.68 * n / max).toFixed(2)}"` : '') + '></div>').join('')
       + '</div></div>';
-  }).join('') + '<div id="playhead"></div>';
+  }).join('');
+  drawLane();
   drawAbout();
 }
 
@@ -391,50 +574,135 @@ $('grid').addEventListener('dblclick', (e) => {
   paintMarks();
 });
 
+// Versions form a tree: each one records the version it was made from. The line through the playing version is
+// drawn straight; anything made from an older version and since left behind is a side branch.
+let vst = null, vsel = 0, railWas = '', listWas = '';
 function drawVersions(st) {
-  const kids = st.versions.some((v) => v.parent === st.head);
-  const head = st.versions.find((v) => v.id === st.head);
+  vst = st;
+  const vs = st.versions, byId = new Map(vs.map((v) => [v.id, v]));
+  const head = byId.get(st.head);
   $('play').disabled = !st.head;
   $('undo').disabled = !head || !head.parent;
-  $('redo').disabled = !kids;
-  $('versions').innerHTML = [...st.versions].reverse().map((v) =>
-    `<tr data-v="${v.id}" class="${v.id === st.head ? 'head' : ''}"><td>${v.id === st.head ? '▶' : ''} ${v.id}</td>`
-    + `<td>${esc(v.prompt || '')}</td><td class="dim">${esc(v.section || 'whole piece')}</td></tr>`).join('');
-  for (const tr of $('versions').querySelectorAll('tr')) {
-    tr.onclick = () => api('/api/head', { piece, v: Number(tr.dataset.v) }).then(sync);
+  $('redo').disabled = !vs.some((v) => v.parent === st.head);
+  const lane = new Map();
+  for (let x = st.head; x && byId.has(x) && !lane.has(x); x = byId.get(x).parent) lane.set(x, 0);    // !lane.has: a damaged history must not loop
+  for (let x = st.head; ;) {                       // and on from the playing version, the way Redo would go
+    const kids = vs.filter((v) => v.parent === x).map((v) => v.id);
+    if (!kids.length || lane.has(Math.max(...kids))) break;
+    x = Math.max(...kids); lane.set(x, 0);
   }
+  let lanes = 0;
+  for (const v of [...vs].sort((p, q) => q.id - p.id)) {
+    if (lane.has(v.id)) continue;
+    lanes++;
+    for (let y = v.id; y && byId.has(y) && !lane.has(y); y = byId.get(y).parent) lane.set(y, lanes);
+  }
+  const order = [...vs].sort((p, q) => q.id - p.id), row = new Map(order.map((v, i) => [v.id, i]));
+  const ahead = new Set(); for (let x = st.head; x && byId.has(x) && !ahead.has(x); x = byId.get(x).parent) ahead.add(x);
+  const graph = (step, x0, dx, r, top, width) => {
+    const X = (id) => x0 + dx * Math.min(lane.get(id), 3), Y = (id) => top + step * row.get(id);
+    let out = '';
+    for (const v of order) {
+      if (!byId.has(v.parent)) continue;
+      const x1 = X(v.id), y1 = Y(v.id), x2 = X(v.parent), y2 = Y(v.parent), bend = Math.min(step, y2 - y1);
+      out += `<path${lane.get(v.id) ? ' class="side"' : ''} d="${x1 === x2 ? `M${x1} ${y1}V${y2}`
+        : `M${x1} ${y1}V${y2 - bend}C${x1} ${y2 - bend * 0.4} ${x2} ${y2 - bend * 0.6} ${x2} ${y2}`}"/>`;
+    }
+    for (const v of order) {
+      const cls = v.id === st.head ? 'head' : lane.get(v.id) ? 'side' : ahead.has(v.id) ? '' : 'old';
+      if (v.id === st.head) out += `<circle class="ring" cx="${X(v.id)}" cy="${Y(v.id)}" r="${r + 4}"/>`;
+      out += `<circle class="${cls}" data-v="${v.id}" cx="${X(v.id)}" cy="${Y(v.id)}" r="${v.id === st.head ? r + 1 : r}"><title>${v.id}: ${esc(v.prompt || '')}</title></circle>`;
+    }
+    return `<svg class="vg" width="${width || x0 + dx * Math.min(lanes, 3) + r + 6}" height="${top * 2 + step * (order.length - 1)}">${out}</svg>`;
+  };
+  // the rail: as many dots as fit comfortably, closer together when there are many
+  const room = Math.max(120, $('vdots').clientHeight - 30);
+  const step = Math.max(11, Math.min(30, room / Math.max(1, order.length - 1)));
+  const rail = graph(step, 26 - 5 * Math.min(lanes, 3), 10, step < 16 ? 3 : 4.5, 15, 52);
+  if (rail !== railWas) $('vdots').innerHTML = railWas = rail;
+  $('vnow').textContent = st.head ? 'v' + st.head : '';
+  $('vof').textContent = vs.length ? 'of ' + vs.length : '';
+  $('vcount').textContent = `${vs.length} · newest first`;
+  const when = (t) => { if (!t) return ''; const d = new Date(t * 1000), today = new Date().toDateString() === d.toDateString();
+    return today ? d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : d.toLocaleDateString([], { day: 'numeric', month: 'short' }); };
+  const pad = 26 + 16 * Math.min(lanes, 3) + 20;
+  if (!byId.has(vsel)) vsel = 0;
+  const list = graph(56, 26, 16, 5.5, 28) + order.map((v) => {
+    const side = lane.get(v.id) > 0, kids = vs.filter((k) => k.parent === v.id).length;
+    return `<div class="vrow${v.id === st.head ? ' head' : ''}${side ? ' side' : ''}${v.id === vsel ? ' sel' : ''}" data-v="${v.id}" style="margin-left:${pad}px" title="${esc(v.prompt || '')}"><div>`
+      + `<p>${esc(v.prompt || '')}</p><small><b>v${v.id}${v.id === st.head ? ' · playing' : side ? ' · side branch' : ''}</b><span>${esc(v.section || 'whole piece')}</span><span>${when(v.time)}</span>`
+      + `${kids > 1 ? `<span style="color:var(--side)">${kids} made from this</span>` : ''}</small></div>`
+      + `<button class="primary" data-go="${v.id}" title="play this version; the next change is made from it${kids ? ', as a new branch' : ''}">Go to this</button></div>`;
+  }).join('');
+  if (list !== listWas) $('versions').innerHTML = listWas = list;
 }
+const goVersion = (v) => api('/api/head', { piece, v: Number(v) }).then(sync);
+$('vdots').onclick = (e) => { const c = e.target.closest('circle[data-v]'); if (c) goVersion(c.dataset.v); };
+$('versions').onclick = (e) => {
+  const go = e.target.closest('button[data-go]'), c = e.target.closest('circle[data-v]'), r = e.target.closest('.vrow');
+  if (go) return goVersion(go.dataset.go);
+  if (c) return goVersion(c.dataset.v);
+  if (r) { vsel = Number(r.dataset.v) === vsel ? 0 : Number(r.dataset.v); for (const x of $('versions').querySelectorAll('.vrow')) x.classList.toggle('sel', Number(x.dataset.v) === vsel); }
+};
+$('versions').ondblclick = (e) => { const r = e.target.closest('.vrow'); if (r) goVersion(r.dataset.v); };
+function showVersions(open) {
+  $('vpanel').hidden = !open;
+  $('vopen').title = open ? 'close the versions' : 'open the versions';
+  try { localStorage.setItem('bandleader.versions', open ? '1' : ''); } catch { /* private window */ }
+}
+$('vopen').onclick = () => showVersions($('vpanel').hidden);
+$('vclose').onclick = () => showVersions(false);
+function showCode(on) {
+  $('work').classList.toggle('nocode', !on);
+  $('codetoggle').textContent = on ? 'Hide code' : 'Show code';
+  $('codetoggle').classList.toggle('on', !on);
+  try { localStorage.setItem('bandleader.code', on ? '' : 'hidden'); } catch { /* private window */ }
+  drawLane(); if (vst) drawVersions(vst);
+}
+$('codetoggle').onclick = () => showCode($('work').classList.contains('nocode'));
 // lyrics kept in the piece: shown under the timeline, with the line being sung lit up, and any bars that do not fit
 let lyr = null, lyrKey = '', lyrOn = '';
-const PAL = ['#8ab4f8', '#f6a5c0', '#ffcf5c', '#b39ddb', '#80cbc4', '#ffab91', '#c5e1a5', '#e6ee9c'];
+const PAL = ['#7fb6dc', '#e793b6', '#9fd19a', '#b9a2ea', '#e0c36a', '#6fd0c4', '#ee9f86', '#c9d47a'];
 let singers = ['lead'], sel = null, picked = new Set(), wordDrag = false, whoErr = '';
 const colour = (name) => PAL[Math.max(singers.indexOf(name), 0) % PAL.length];
-const under = (who) => `background: linear-gradient(90deg, ${who.map((w, i) => `${colour(w)} ${100 * i / who.length}% ${100 * (i + 1) / who.length}%`).join(', ')}) 0 100% / 100% 2px no-repeat`;
+const stripes = (who, dir) => `linear-gradient(${dir}, ${who.map((w, i) => `${colour(w)} ${100 * i / who.length}% ${100 * (i + 1) / who.length}%`).join(', ')})`;
+const chip = (name) => `<span class="chip" style="color: ${colour(name)}"><i></i>${esc(name)}</span>`;
 const whosOf = (b) => b.lines.flatMap((ln) => ln.whos || ln.cells.map(() => ['lead']));
 const cellsOf = (b) => b.lines.flatMap((ln) => ln.cells || []);
 function drawLyrics(l) {
   const key = JSON.stringify(l || null);
   if (key === lyrKey) return;
   lyrKey = key; lyr = l; lyrOn = '';
-  if (!l || !l.blocks.length) { $('lyrics').innerHTML = ''; sel = null; drawWho(); return; }
+  $('lysec').hidden = !l || !l.blocks.length;
+  if (!l || !l.blocks.length) { $('lyrics').innerHTML = ''; sel = null; drawWho(); drawLane(); return; }
   singers = [...new Set(l.blocks.flatMap((b) => whosOf(b).flat()))];
   if (!singers.length) singers = ['lead'];
   const many = singers.length > 1 || singers[0] !== 'lead';        // with one unnamed singer there is nothing to tell apart
+  $('lynote').textContent = `${l.blocks.length} set${l.blocks.length === 1 ? '' : 's'} of words · click words to say who sings them`;
+  $('lyflags').innerHTML = (l.problems.length ? `<span class="flag bad">${l.problems.length} that do${l.problems.length === 1 ? 'es' : ''} not fit</span>` : '')
+    + ((l.notes || []).length ? `<span class="flag">${l.notes.length} to check</span>` : '');
   $('lyrics').innerHTML = l.blocks.map((b, bi) => {
     let before = null;
-    return `<div class="lyb"><div class="dim lyh" data-b="${bi}" title="click to mark all of these words">${esc(b.sections.map((s) => s.name).join(', '))} (sung to ${esc(b.tune)})</div>`
-      + b.lines.map((ln, li) => `<div class="lyl" id="ly_${bi}_${li}">` + (ln.cells || [ln.text]).map((c, ci) => {
-        const who = (ln.whos && ln.whos[ci]) || ['lead'], named = many && who.join('+') !== before;
-        before = who.join('+');
-        return (named ? `<span class="lyw" style="color: ${colour(who[0])}">${esc(who.join(' + '))}</span>` : '')
-          + `<span class="lyc" data-b="${bi}" data-i="${ln.bar + ci}" title="sung by ${esc(who.join(' and '))}; click to change"${many ? ` style="${under(who)}"` : ''}>${esc(c.trim()) || '&nbsp;–&nbsp;'}</span>`;
-      }).join('<span class="dim"> | </span>') + '</div>').join('') + '</div>';
+    const all = [...new Set(whosOf(b).flat())];
+    return `<div class="lyb card" id="lyb_${bi}"><div class="lyhd"><span class="lyh" data-b="${bi}" title="click to mark all of these words">${esc(b.sections.map((s) => s.name).join(', '))}</span>`
+      + `<span class="faint">${esc(b.sections.map((s) => `bars ${s.from}–${s.to}`).join(', '))} · tune: ${esc(b.tune)}</span><span class="grow"></span>${many ? all.map(chip).join('') : ''}</div>`
+      + b.lines.map((ln, li) => {
+        const mine = [...new Set((ln.whos || [['lead']]).flat())];
+        return `<div class="lyl" id="ly_${bi}_${li}" style="--who: ${stripes(mine, '180deg')}">` + (ln.cells || [ln.text]).map((c, ci) => {
+          const who = (ln.whos && ln.whos[ci]) || ['lead'], named = many && all.length > 1 && who.join('+') !== before;
+          before = who.join('+');
+          return (named ? `<span class="lyw" style="color: ${colour(who[0])}">${esc(who.join(' + '))}</span>` : '')
+            + `<span class="lyc" data-b="${bi}" data-i="${ln.bar + ci}" title="sung by ${esc(who.join(' and '))}; click to change">${esc(c.trim()) || '&nbsp;–&nbsp;'}</span>`;
+        }).join('') + '</div>';
+      }).join('') + '</div>';
   }).join('')
     + (l.problems.length ? `<div class="lyp">${l.problems.map(esc).join('<br>')}</div>` : '')
     + ((l.notes || []).length ? `<div class="lyn">${l.notes.map(esc).join('<br>')}</div>` : '');
+  drawLane();
   if (sel && !(l.blocks[sel.b] && sel.z < cellsOf(l.blocks[sel.b]).length)) sel = null;
   paintSel(); drawWho();
   lightLyrics(Math.floor(lastPos));
+  { const b0 = Math.floor(lastPos); drawStrip(sections.find((x) => b0 >= x.from && b0 < x.from + x.bars), b0); }
 }
 const selRange = () => (sel ? [Math.min(sel.a, sel.z), Math.max(sel.a, sel.z)] : [0, -1]);
 const selWords = () => { if (!sel || !lyr) return ''; const [a, z] = selRange(); return cellsOf(lyr.blocks[sel.b]).slice(a, z + 1).map((c) => c.trim()).join(' | '); };
@@ -447,9 +715,9 @@ function drawWho() {            // the bar under the lyrics: who sings the marke
   $('who').classList.toggle('idle', !sel);
   if (!sel) { $('who').innerHTML = '<span class="dim">To choose who sings what, click words in the lyrics: drag for more, or click a heading for all of its words.</span>'; return; }
   const words = selWords();
-  $('who').innerHTML = `<span class="dim">Who sings</span> “${esc(words.length > 90 ? words.slice(0, 90) + '…' : words)}”<span class="dim">?</span> `
-    + singers.map((s) => `<button type="button" data-singer="${esc(s)}" class="${picked.has(s) ? 'on' : ''}" title="pick more than one to have them sing together"><span class="dot" style="background: ${colour(s)}"></span>${esc(s)}</button>`).join(' ')
-    + ` <input id="whonew" maxlength="40" placeholder="another singer, e.g. santa" title="a new singer: one word"> <button type="button" id="whogo">Apply</button> <button type="button" id="whono" title="unmark the words">×</button>`
+  $('who').innerHTML = `<span class="ok">Who sings</span> <q>“${esc(words.length > 90 ? words.slice(0, 90) + '…' : words)}”</q><span class="ok">?</span> `
+    + singers.map((s) => `<button type="button" data-singer="${esc(s)}" class="${picked.has(s) ? 'on' : ''}" style="color: ${colour(s)}" title="pick more than one to have them sing together"><span class="dot"></span>${esc(s)}</button>`).join(' ')
+    + ` <input id="whonew" maxlength="40" placeholder="another singer, e.g. santa" title="a new singer: one word"> <button type="button" id="whogo" class="primary">Apply</button> <button type="button" id="whono" class="ghost" title="unmark the words">×</button>`
     + ` <span class="${whoErr ? 'bad' : 'dim'}">${esc(whoErr || 'Pick more than one to have them sing together.')}</span>`;
 }
 function markWords(b, a, z) {
@@ -503,8 +771,66 @@ function lightLyrics(bar0) {
   if (on === lyrOn) return;
   document.getElementById(lyrOn)?.classList.remove('on');
   document.getElementById(on)?.classList.add('on');
+  for (const c of $('lyrics').querySelectorAll('.lyb')) c.classList.toggle('on', !!on && c.contains(document.getElementById(on)));
   lyrOn = on;
 }
+// which words fall on which bar of the piece: { bi, li, ci, who, text } for every sung bar
+let lyBars = [];
+function mapLyrics() {
+  lyBars = new Array(total).fill(null);
+  if (!lyr) return;
+  lyr.blocks.forEach((b, bi) => {
+    const span = b.lines.reduce((n, x) => n + x.bars, 0);
+    if (!span) return;
+    for (const s of b.sections) for (let bar = s.from; bar <= s.to && bar <= total; bar++) {
+      const i = bar - s.from, k = s.repeat ? i % span : i;
+      const li = b.lines.findIndex((x) => k >= x.bar && k < x.bar + x.bars);
+      if (li < 0) continue;
+      const ln = b.lines[li], ci = k - ln.bar;
+      lyBars[bar - 1] = { bi, li, ci, who: (ln.whos && ln.whos[ci]) || ['lead'], text: ((ln.cells || [ln.text])[ci] || '').trim() };
+    }
+  });
+}
+// the lyrics lane above the parts: one block for each line, a column for each bar, coloured by who sings it
+let stripKey = '';
+function drawLane() {
+  mapLyrics();
+  stripKey = '';
+  const any = lyBars.some(Boolean);
+  $('lyrow').hidden = !any;
+  if (!any) { $('lylane').innerHTML = ''; $('strip').hidden = true; return; }
+  const px = $('lylane').clientWidth / total, heads = new Set(sections.map((s) => s.from));
+  let html = '';
+  for (let b = 0, n; b < total; b += n) {
+    const x = lyBars[b];
+    n = 1;
+    if (!x) { while (b + n < total && !lyBars[b + n] && !heads.has(b + n)) n++; html += `<div class="gap${heads.has(b) ? ' s' : ''}" style="flex:${n}"></div>`; continue; }
+    while (b + n < total && lyBars[b + n] && lyBars[b + n].bi === x.bi && lyBars[b + n].li === x.li && lyBars[b + n].ci === x.ci + n && !heads.has(b + n)) n++;
+    const line = lyBars.slice(b, b + n).map((y) => y.text).join(' | ');
+    const word = n * px > 34 ? esc((x.text.split(/\s+/)[0] || '').replace(/[-_~]/g, '')) : '';
+    html += `<div class="ln${heads.has(b) ? ' s' : ''}" style="flex:${n}" data-b="${b}" data-n="${n}" title="bar ${b + 1}: ${esc(line)}">${word ? `<span>${word}</span>` : ''}<div class="bars">`
+      + lyBars.slice(b, b + n).map((y) => `<em>${y.who.map((w) => `<i style="background:${colour(w)}"></i>`).join('')}</em>`).join('') + '</div></div>';
+  }
+  $('lylane').innerHTML = html;
+}
+$('lylane').onclick = (e) => { const l = e.target.closest('.ln'); if (l) seek(Number(l.dataset.b)); };
+// under the grid: the section being played, eight bars at a time, with the words on each bar
+function drawStrip(sec, bar0) {
+  // it stays in place through sections with no words, so the box below does not jump about while the music plays
+  if (!sec || !lyBars.some(Boolean)) { if (!$('strip').hidden) { $('strip').hidden = true; stripKey = ''; } return; }
+  const per = $('lylane').clientWidth >= 880 ? 8 : 4;             // fewer bars at a time when they would be too narrow to read
+  const from = sec.from + Math.floor((bar0 - sec.from) / per) * per, n = Math.min(per, sec.from + sec.bars - from);
+  const key = `${from}|${n}|${bar0}`;
+  if (key === stripKey) return;
+  stripKey = key;
+  const who = [...new Set(lyBars.slice(from, from + n).flatMap((x) => (x ? x.who : [])))];
+  $('strip').hidden = false;
+  $('strip').innerHTML = `<div class="label"><b>${esc(sec.name)} · bars ${from + 1}–${from + n}</b>${who.map(chip).join('') || '<span class="faint">no words here</span>'}</div><div class="bars" style="grid-template-columns: repeat(${per}, minmax(0, 1fr))">`
+    + Array.from({ length: n }, (_, i) => { const x = lyBars[from + i];
+      return `<div class="b${from + i === bar0 ? ' on' : ''}" data-b="${from + i}"><u>${from + i + 1}</u><p>${x ? esc(x.text) || '–' : ''}</p><div>${(x ? x.who : []).map((w) => `<i style="background:${colour(w)}"></i>`).join('')}</div></div>`; }).join('') + '</div>';
+  for (const l of $('lylane').querySelectorAll('.ln')) l.classList.toggle('on', bar0 >= +l.dataset.b && bar0 < +l.dataset.b + +l.dataset.n);
+}
+$('strip').onclick = (e) => { const b = e.target.closest('.b'); if (b) seek(Number(b.dataset.b)); };
 function drawRequests(st) {
   $('send').disabled = !!st.busy;
   $('requests').innerHTML = [...(st.requests || [])].reverse().map((r) =>
@@ -591,14 +917,15 @@ function drawSinger(st) {
   const pill = (r) => (!here || mk.role !== r ? '' : busy
     ? `<span class="pill" title="${esc(mk.text)}"><span class="spin"></span>making the voice ${esc(mk.name)}…${mins ? ` ${mins} min` : ''}</span>`
     : mk.status === 'error' ? `<span class="pill bad" title="${esc(mk.text)}">the voice ${esc(mk.name)} was not made</span>` : '');
-  const rows = '<div class="dim">Singers and their voices</div>' + singers.map((r) => `<div><span class="dot" style="background: ${colour(r)}"></span><b>${esc(r)}</b> `
-    + (voicesOf(r).map((id) => `<span class="chip">${esc(nameOf[id] || id)} <a href="#" data-role="${esc(r)}" data-drop="${esc(id)}" title="take this voice off the singer">×</a></span>`).join('')
-       || (busy && here && mk.role === r ? '' : '<span class="dim">no voice of their own </span> '))
+  const rows = '<div class="cardhd"><b>Singers</b><span class="faint">several voices on one singer sing together</span></div>' + singers.map((r) => `<div class="castrow">${chip(r)}<span class="vs">`
+    + (voicesOf(r).map((id) => `<span class="vchip">${esc(nameOf[id] || id)}<a href="#" data-role="${esc(r)}" data-drop="${esc(id)}" title="take this voice off the singer">×</a></span>`).join('')
+       || (busy && here && mk.role === r ? '' : '<span class="faint">no voice of their own</span>'))
     + pill(r)
-    + `<select data-role="${esc(r)}" title="give this singer a voice; several voices sing together, as a choir"><option value="">add a voice…</option>${pick}</select>`
-    + (canMake ? ` <button type="button" data-make="${esc(r)}" title="${busy ? 'one voice is made at a time: ' + esc(mk.name) + ' is being made now' : 'describe a voice and have it made for this singer'}"${busy ? ' disabled' : ''}>New voice…</button>` : '') + '</div>').join('');
+    + `<select data-role="${esc(r)}" title="give this singer a voice; several voices sing together, as a choir"><option value="">add a voice…</option>${pick}</select></span>`
+    + (canMake ? `<button type="button" class="ghost" data-make="${esc(r)}" title="${busy ? 'one voice is made at a time: ' + esc(mk.name) + ' is being made now' : 'describe a voice and have it made for this singer'}"${busy ? ' disabled' : ''}>New voice…</button>` : '<span></span>') + '</div>').join('');
   if ($('cast').dataset.html !== rows && !$('cast').contains(document.activeElement)) { $('cast').innerHTML = rows; $('cast').dataset.html = rows; }
-  $('voicelabel').textContent = singers.length > 1 ? 'Voice for singers with none of their own:' : 'Voice:';
+  $('voicelabel').textContent = singers.length > 1 ? 'default voice' : 'voice';
+  $('voicelabel').title = singers.length > 1 ? 'for singers with no voice of their own' : '';
   $('nvmsg').className = (mk && mk.status === 'error') || (!mk && nvErr) ? 'bad' : 'dim';
   $('nvmsg').textContent = mk ? (mk.status === 'working' ? `making the voice ${mk.name}: ${mk.text}…` : mk.text) : nvErr;
   const html = s.voices.map((v) => `<option value="${esc(v.id)}">${esc(v.name)}</option>`).join('');
@@ -658,6 +985,8 @@ async function sync(st) {
     $('file').innerHTML = st.pieces.map((n) => `<option value="${esc(n)}">${esc(LABELS[n] || n)}</option>`).join('');
   }
   $('file').value = piece;
+  $('pickname').textContent = LABELS[piece] || piece;
+  if (!$('lib').hidden && st.pieces && st.pieces.length !== tunes.length) openTunes();    // a new tune was made meanwhile
   drawVersions(st);
   drawRequests(st);
   drawLyrics(st.lyrics);
@@ -682,7 +1011,7 @@ async function load(name) {
   piece = name; version = 0; startBar = 0; focus = null; lastPos = 0; muted.clear(); marks.clear();
   live = null; code = ''; codeLines = []; sections = []; total = 1; soundingHtml = ''; parts = [];
   $('code').innerHTML = ''; $('sections').innerHTML = ''; $('sounding').innerHTML = ''; $('grid').innerHTML = '';
-  $('codehead').textContent = 'Code'; drawAbout();
+  $('codehead').textContent = 'Code'; $('codenote').textContent = ''; $('scrub').innerHTML = ''; drawLane(); drawAbout();
   await sync(await api('/api/state?piece=' + piece));
   show(0);
 }
@@ -733,12 +1062,16 @@ function show(pos) {
   const sec = sections.find((s) => bar0 >= s.from && bar0 < s.from + s.bars);
   if (sec && !looped()) focus = sec.name;
   for (const s of sections) s.button.classList.toggle('on', s === sec);
-  $('now').innerHTML = `${fmt(pos * 240 / bpm)} &nbsp; bar <b>${bar0 + 1}</b>.${beat} of ${total} &nbsp; `
-    + (sec ? `<b>${sec.name}</b> <span class="dim">(bar ${bar0 - sec.from + 1} of ${sec.bars}${looped() ? ', looping' : ''})</span>` : '');
-  if (!dragging) $('bar').value = bar0 + 1;
+  const at = fmt(pos * 240 / bpm);
+  $('now').innerHTML = (sec ? `<span class="sec">${esc(sec.name)}</span><span class="big">bar ${bar0 - sec.from + 1}<i> of ${sec.bars}${looped() ? ', looping' : ''}</i></span>` : '')
+    + `<span class="big dim">${at}<i> / ${fmt(total * 240 / bpm)}</i></span><span class="faint">bar ${bar0 + 1}.${beat} of ${total}</span>`
+    + `<span class="grow"></span><span class="dim small">${bpm} bpm${version ? ' · version ' + version : ''}</span>`;
   lightLyrics(bar0);
-  const head = document.getElementById('playhead');
-  if (head) head.style.left = `calc(var(--label) + (100% - var(--label)) * ${pos / total})`;
+  drawStrip(sec, bar0);
+  $('playhead').style.left = `calc(var(--label) + (100% - var(--label)) * ${pos / total})`;
+  $('playhead').classList.toggle('late', pos / total > 0.86);
+  const flag = `bar ${bar0 + 1} · ${at}`;
+  if ($('phflag').textContent !== flag) $('phflag').textContent = flag;
   // what is sounding right now, by part, with the code lines it comes from
   let rows = '', lines = [];
   if (live) {
@@ -779,8 +1112,18 @@ const nowState = () => ({ bar: Math.floor(lastPos) + 1, section: focus, loop: !!
   words: sel && lyr && lyr.blocks[sel.b] ? { sections: lyr.blocks[sel.b].sections.map((s) => s.name).join(', '), text: selWords() } : null });
 
 let dragging = false;
-$('bar').addEventListener('input', () => { dragging = true; show(Number($('bar').value) - 1); });
-$('bar').addEventListener('change', () => { dragging = false; seek(Number($('bar').value) - 1); });
+const barAt = (e) => { const r = $('scrub').getBoundingClientRect(); return Math.max(0, Math.min(total - 1, Math.floor((e.clientX - r.left) / r.width * total))); };
+$('scrub').addEventListener('pointerdown', (e) => { if (e.button !== 0) return; dragging = true; $('scrub').setPointerCapture(e.pointerId); show(barAt(e)); });
+$('scrub').addEventListener('pointermove', (e) => { if (dragging) show(barAt(e)); });
+$('scrub').addEventListener('pointerup', (e) => { if (!dragging) return; dragging = false; seek(barAt(e)); });
+$('scrub').addEventListener('pointercancel', () => { dragging = false; show(startBar); });
+document.addEventListener('keydown', (e) => {      // left and right step a bar, unless a field has the focus
+  if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || e.ctrlKey || e.metaKey || e.altKey) return;
+  if ($('nvdlg').open || (e.target.closest && e.target.closest('input, textarea, select, [contenteditable]'))) return;
+  e.preventDefault();
+  seek(Math.floor(lastPos) + (e.key === 'ArrowLeft' ? -1 : 1));
+});
+window.addEventListener('resize', () => { drawLane(); if (vst) drawVersions(vst); if (!playing) show(lastPos); });
 $('play').onclick = toggle;
 document.addEventListener('keydown', (e) => {      // space plays and pauses, unless a field or button has the focus
   if (e.code !== 'Space' || e.repeat || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -793,6 +1136,50 @@ $('loop').onchange = () => seek(sections.find((s) => s.name === focus)?.from ?? 
 $('undo').onclick = () => api('/api/head', { piece, step: -1 }).then(sync);
 $('redo').onclick = () => api('/api/head', { piece, step: 1 }).then(sync);
 $('file').onchange = () => load($('file').value);
+// the tunes: newest work first, with what each was made from; the box narrows the list as you type
+let tunes = [], tuneAt = 0, tuneNav = false;       // tuneNav: a row is being chosen from the keyboard
+const day = (t) => { if (!t) return ''; const d = new Date(t * 1000), now = new Date();
+  return d.toDateString() === now.toDateString() ? 'today ' + d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+    : d.toLocaleDateString([], { day: 'numeric', month: 'short', ...(d.getFullYear() === now.getFullYear() ? {} : { year: 'numeric' }) }); };
+function shownTunes() {
+  const words = $('libq').value.toLowerCase().split(/\s+/).filter(Boolean);
+  return tunes.filter((t) => { const hay = [t.name, LABELS[t.name], t.genre, t.theme, t.last].join(' ').toLowerCase(); return words.every((w) => hay.includes(w)); });
+}
+function drawTunes() {
+  const rows = shownTunes();
+  tuneAt = Math.max(0, Math.min(tuneAt, rows.length - 1));
+  $('libcount').textContent = rows.length === tunes.length ? `${tunes.length} · last changed first` : `${rows.length} of ${tunes.length}`;
+  $('liblist').innerHTML = rows.map((t, i) => {
+    const about = [t.genre, t.bpm ? t.bpm + ' bpm' : '', t.versions ? `${t.versions} version${t.versions === 1 ? '' : 's'}` : 'not opened yet', t.example ? 'example' : ''].filter(Boolean).join(' · ');
+    const asked = t.theme || (t.last && !/^(new tune|original)\b/.test(t.last) ? t.last : '');
+    return `<div class="tune${t.name === piece ? ' on' : ''}${i === tuneAt && tuneNav ? ' at' : ''}" data-name="${esc(t.name)}" title="${esc(t.theme || '')}">`
+      + `<div class="t"><b>${esc(LABELS[t.name] || t.name)}</b><span>${day(t.changed)}</span></div>`
+      + (asked ? `<p>${esc(asked)}</p>` : '') + `<small>${esc(about)}${t.made && day(t.made) !== day(t.changed) ? ' · made ' + day(t.made) : ''}</small></div>`;
+  }).join('') || '<div class="none">No tune matches that.</div>';
+  $('liblist').querySelector('.at')?.scrollIntoView({ block: 'nearest' });
+}
+async function openTunes() {
+  const was = $('lib').hidden;
+  $('lib').hidden = false;
+  if (was) { $('libq').value = ''; tuneAt = 0; tuneNav = false; $('libq').focus(); }
+  try {
+    tunes = (await api('/api/pieces')).pieces.sort((a, b) => (b.changed || 0) - (a.changed || 0) || a.name.localeCompare(b.name));
+  } catch { tunes = [...$('file').options].map((o) => ({ name: o.value })); }      // an older server: names only
+  drawTunes();
+}
+const closeTunes = () => { $('lib').hidden = true; };
+const pickTune = (name) => { closeTunes(); if (name && name !== piece) load(name); };
+$('pick').onclick = () => ($('lib').hidden ? openTunes() : closeTunes());
+$('libclose').onclick = closeTunes;
+$('libq').oninput = () => { tuneAt = 0; tuneNav = !!$('libq').value; drawTunes(); };
+$('libq').onkeydown = (e) => {
+  const rows = shownTunes();
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); tuneAt += !tuneNav ? 0 : e.key === 'ArrowDown' ? 1 : -1; tuneNav = true; drawTunes(); }
+  else if (e.key === 'Enter' && rows.length) { e.preventDefault(); pickTune(rows[tuneAt].name); }
+};
+$('liblist').onclick = (e) => { const t = e.target.closest('.tune'); if (t) pickTune(t.dataset.name); };
+document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !$('lib').hidden) closeTunes(); });
+document.addEventListener('pointerdown', (e) => { if (!$('lib').hidden && !e.target.closest('#lib, #pick')) closeTunes(); });
 $('ask').onsubmit = async (e) => {
   e.preventDefault();
   const text = $('prompt').value.trim();
@@ -819,8 +1206,8 @@ window.addEventListener('message', (e) => {
   else if (m.status === 'encoding') $('exported').innerHTML = `<span class="working">rendered in ${m.took} s, encoding…</span>`;
   else {
     $('exported').innerHTML = m.status === 'done'
-      ? `<a href="${m.url}" download style="color:#4ade80">${esc(m.url.split('/').pop())}</a> <span class="dim">(${(m.bytes / 1e6).toFixed(1)} MB, saved in exports/)</span>`
-      : `<span style="color:#ff7b7b">export failed: ${esc(m.error)}</span>`;
+      ? `<a href="${m.url}" download class="ok">${esc(m.url.split('/').pop())}</a> <span class="dim">(${(m.bytes / 1e6).toFixed(1)} MB, saved in exports/)</span>`
+      : `<span class="bad">export failed: ${esc(m.error)}</span>`;
     exportFrame.remove(); exportFrame = null; $('export').disabled = false;
   }
 });
@@ -862,7 +1249,7 @@ $('newform').onsubmit = async (e) => {
 };
 
 function tick() {
-  if (playing && repl) {
+  if (playing && repl && !dragging) {
     const pos = position();
     if (pos >= total) stop(); else show(pos);
   }
@@ -877,6 +1264,7 @@ setInterval(async () => {
 }, 1000);
 
 drawAbout();
+try { showCode(localStorage.getItem('bandleader.code') !== 'hidden'); showVersions(localStorage.getItem('bandleader.versions') === '1'); } catch { /* private window */ }
 const driverName = (x) => x === 'claude' ? 'Claude (cloud)'
   : x.startsWith('deepseek-agent:') ? `DeepSeek ${x.slice(15)} (cloud, with tools)`
   : x.startsWith('deepseek:') ? `DeepSeek ${x.slice(9)} (cloud)` : 'local: ' + x.slice(6);

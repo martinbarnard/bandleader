@@ -62,8 +62,21 @@ def voices(conf):
         state.update(up=True, busy=bool(h.get('busy')), ready=bool(h.get('engine')))
     except (RuntimeError, KeyError, TypeError):
         return [], state
-    return [{'id': str(c['id']), 'name': str(c.get('name') or c['id'])[:60] + (f" ({c['note']})" if c.get('note') else '')[:40]}
-            for c in cards if isinstance(c, dict) and c.get('id')], state
+    return named([c for c in cards if isinstance(c, dict) and c.get('id')]), state
+
+
+def named(cards):
+    """Voice cards as [{'id', 'name'}]. Takes of one voice share a name, so later takes are numbered: Husky Hush,
+    Husky Hush (1), Husky Hush (2), by when each was made (in the order listed, where the cards carry no date)."""
+    out = [{'id': str(c['id']), 'name': str(c.get('name') or c['id'])[:60] + (f" ({c['note']})" if c.get('note') else '')[:40]}
+           for c in cards]
+    seen = {}
+    for i in sorted(range(len(cards)), key=lambda i: str(cards[i].get('created') or '')):
+        n = seen.get(out[i]['name'].lower(), 0)
+        seen[out[i]['name'].lower()] = n + 1
+        if n:
+            out[i]['name'] += f' ({n})'
+    return out
 
 
 def bpm_of(code):

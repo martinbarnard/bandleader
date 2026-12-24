@@ -24,6 +24,9 @@ LOCK = threading.Lock()
 NOW = {}            # what the page last reported, per piece
 CURRENT = {'piece': ORIGINALS[0]}
 PORT = int(os.environ.get('BANDLEADER_PORT', '8765'))
+# Extra names this server may be reached by, comma-separated, for a private forward such as Tailscale
+# (BANDLEADER_HOSTS=desktop.example.ts.net,100.x.y.z). Empty: this machine only.
+EXTRA_HOSTS = [h.strip() for h in os.environ.get('BANDLEADER_HOSTS', '').split(',') if h.strip()]
 REQS = {}           # requests typed into the page, per piece
 BUSY = set()        # pieces with a request being worked on
 MODEL = os.environ.get('STEER_MODEL', '')   # empty: whatever the claude command uses by default
@@ -1002,6 +1005,26 @@ def pieces():
     return ORIGINALS + made
 
 
+def library(sess=None):
+    """Every piece, for the page's picker: what was asked for, when it was made and last changed, how many versions."""
+    out = []
+    for name in pieces() if sess is None else sorted(d.name for d in sess.glob('*') if d.is_dir()):
+        try:
+            meta = load((sess or SESS) / name)
+        except (OSError, ValueError):
+            meta = {}                              # an example piece that has not been opened yet
+        meta = meta if isinstance(meta, dict) else {}
+        vs = [v for v in (meta.get('versions') if isinstance(meta.get('versions'), list) else []) if isinstance(v, dict)]
+        spec = meta.get('spec') if isinstance(meta.get('spec'), dict) else {}
+        times = [v['time'] for v in vs if isinstance(v.get('time'), (int, float))]
+        head = next((v for v in vs if v.get('id') == meta.get('head')), None)
+        out.append({'name': name, 'example': name in ORIGINALS, 'genre': str(spec.get('genre') or ''),
+                    'theme': str(spec.get('theme') or ''), 'bpm': spec.get('bpm') if isinstance(spec.get('bpm'), (int, float)) else None,
+                    'made': min(times, default=None), 'changed': max(times, default=None), 'versions': len(vs),
+                    'last': str((head or {}).get('prompt') or '')})
+    return out
+
+
 def folder(piece):
     if not re.fullmatch(r'[A-Za-z0-9-]{1,40}', piece or ''):
         raise KeyError(piece)
@@ -1100,7 +1123,7 @@ class Handler(SimpleHTTPRequestHandler):
     def allowed(self):
         """Only this machine's own page and tools may talk to the server: a web page elsewhere in the browser sends a
         different Origin, and a name pointed at 127.0.0.1 (DNS rebinding) sends a different Host."""
-        hosts = {f'127.0.0.1:{PORT}', f'localhost:{PORT}'}
+        hosts = {f'{h}:{PORT}' for h in ['127.0.0.1', 'localhost'] + EXTRA_HOSTS}
         origin = self.headers.get('Origin')
         if self.headers.get('Host') in hosts and (origin is None or origin in {'http://' + h for h in hosts}):
             return True
@@ -1120,6 +1143,9 @@ class Handler(SimpleHTTPRequestHandler):
                 return self.reply({'token': PAGE_TOKEN})
             if u.path == '/api/prompts':
                 return self.reply({'prompts': load_prompts()})
+            if u.path == '/api/pieces':            # the list for the picker; the state only carries the names
+                with LOCK:
+                    return self.reply({'pieces': library()})
             if u.path == '/api/packs/search':
                 try:
                     return self.reply({'results': search_packs(q.get('q') or '')})

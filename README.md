@@ -13,21 +13,31 @@ machine for one person. Expect rough edges.
 
 ## What it does
 
-- **Timeline.** One row per part (kick, bass, keys…), one cell per bar, with section names across the top and a
-  playhead. Part names come from the code itself, so no naming scheme has to be followed.
+- **Timeline.** One row per part (kick, bass, keys…), one cell per bar. The ruler across the top gives every
+  section its name, start time and bar number, with a tick for each bar; drag on it to move, and the playhead
+  carries its own bar and time. Part names come from the code itself, so no naming scheme has to be followed.
+- **Code beside it.** The code sits next to the timeline with the playing and changed lines marked. **Hide code**
+  gives the timeline the whole width.
 - **Point, then say.** Click or drag cells, click a part name for the whole part, or double-click for a part's whole
   section. Your words decide how far the change reaches ("here", "in the intro", "across the song").
 - **Plain language.** You do not need Strudel's names or the sound engine's names. The model is given the list of
   available sounds and is told to work out what you mean and pick the closest match.
 - **Live rewrite.** The changed lines are marked in the code view and the music keeps playing.
-- **Versions.** Each request makes one version, labelled with the request and the section. Undo, redo, or click any
-  version to hear it.
-- **Loop a section, mute or solo a part, jump anywhere.** Space bar plays and pauses.
+- **Versions.** Each request makes one version, labelled with the request and the section. They are a column of
+  dots down the right edge, newest at the top; click a dot to hear that version. The button above them opens the
+  list as a small graph with Undo and Redo. A change made from an older version starts a side branch, and the
+  versions left behind stay on the graph.
+- **Tunes.** The tune's name in the top bar opens a panel on the left listing every tune, last changed first, with
+  what it was asked for, its genre, tempo and number of versions. Type in the box to search; Enter opens the first
+  match.
+- **Loop a section, mute or solo a part, jump anywhere.** Space bar plays and pauses; left and right step a bar.
 - **New tune.** Give a genre and a mood; the model writes a whole piece in named sections. Tempo and key are
   optional: leave them empty and the model picks, and you steer from there.
   The form can load a saved style prompt from `prompts/` (28 are included) and save the current one back there.
 - **Lyrics.** Ask for words and the model writes them into the piece, fitted to a tune bar by bar. The server
-  counts syllables against notes, and the page shows the lyrics and lights the line being sung.
+  counts syllables against notes. A lane above the parts shows where each line falls and who sings it, the
+  playing section's words are laid out bar by bar under the timeline, and the full lyrics have their own section
+  with the line being sung lit.
 - **Singing (optional).** With a singing engine running, pick a voice and press Sing: the lyrics are sung to their
   tune and the voice becomes part of the piece. The song can also be exported as a song sheet for any other singer
   (see [Singing](#singing)).
@@ -230,9 +240,10 @@ To switch singing on, run a singing engine and copy `singer.example.json` to `si
 Click words in the lyrics to mark them: one click takes the words of a bar (between two `|`), a drag takes more,
 and a click on a heading takes all of its words. A bar under the lyrics then asks **Who sings …?** Pick a singer,
 pick several to have them sing together, or type a new singer's name, and press Apply. Each singer has a colour:
-the words they sing are underlined in it and their name stands where they come in.
+it runs down the left of the lines they sing and along the lyrics lane of the timeline, and their name stands where
+they come in.
 
-**Singers and their voices**, under the lyrics, lists every singer. Give each a voice from the menu; several voices
+**Singers**, beside the lyrics, lists every singer. Give each a voice from the menu; several voices
 on one singer sing together, which is how to make a choir. **New voice…** opens a form (name, how it sounds, a
 line to say, filled in from that singer's words) and asks the voice maker named in `singer.json` (`"voices"`, an MCP
 address; see [The programs it works with](#the-programs-it-works-with)) to make it; the new voice is given to that singer. The first take is used unheard: open the voice explorer
